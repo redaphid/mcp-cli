@@ -2,13 +2,22 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-02
+
 ### Added
 
+- **Read skills published by MCP servers** - Servers implementing the MCP Skills extension ([SEP-2640](https://modelcontextprotocol.io/seps/2640-skills-extension)) can now be read like local skills
+  - `mcp-cli skills [server]`: Skills from every server that publishes them, or one server with file count and size
+  - `mcp-cli skill <server> <name|uri> [file]`: A skill's `SKILL.md`, or a supporting file relative to the skill root. Each file is checked against the server's size, sha256 digest and file list, and `SKILL.md` frontmatter must match the skill entry. A mismatch exits 2 with `SKILL_VERIFICATION_FAILED` and prints nothing; `dynamic` skills print with an `unverified` warning. A name shared by several skills fails with `AMBIGUOUS_SKILL`; a `SKILL.md` URI also reads skills missing from the listing
+  - `mcp-cli read <server> <uri>`: Any resource as-is, unverified, on any server
+  - Plain `mcp-cli` shows `Skills: N` under servers that publish skills
 - **Disable a server with `"enabled": false`** - A disabled server stays in the config but is never listed or connected to by `mcp-cli` and `grep`, so an OAuth server you rarely use doesn't need a current login. `info`, `call`, and `auth` on it fail with `SERVER_DISABLED`. Omitting the field means enabled; a value that isn't `true` or `false` is rejected when the config loads
 
 ### Changed
 
 - **One server needing a login no longer fails the whole list** - `mcp-cli` and `grep` used to exit 4 as soon as any server needed `auth login`. The other servers now list normally, the affected server shows `<auth required: run 'mcp-cli auth login <server>'>`, and the exit code is 0. `grep` prints the login command for each such server. `call` and `info` on that server still exit 4
+- **Shareable skill moved to `skills/mcp-cli/SKILL.md`** - The root `SKILL.md` is gone. The skill now explains what `auth status` means for each kind of server config, keeps the OAuth login steps, covers server skills, and describes `MCP_NO_DAEMON` correctly (only `1` disables the daemon)
+- **Unknown-subcommand errors list every subcommand** - Previously only `info, grep, call`
 - **Migrated to `@modelcontextprotocol/client` v2** - Replaces the combined client/server `@modelcontextprotocol/sdk` 1.32.2 with the client-only v2 package (2.4.0), which cuts the lockfile from 161 packages to 79. The wire protocol is unchanged. Error details from HTTP servers no longer start with `Streamable HTTP error: `
 
 ### Fixed
