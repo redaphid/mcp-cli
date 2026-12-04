@@ -240,7 +240,8 @@ Credentials are stored in one file per server under `~/.config/mcp/oauth/`,
 encrypted with AES-256-GCM. The files only hold ciphertext; the single master
 key that decrypts them lives in the operating system secure store (macOS
 Keychain, libsecret, Windows Credential Manager), so a Keychain prompt appears
-at most once per process instead of once per server. Each file records which
+at most once per `mcp-cli` run instead of once per server; background daemons
+receive the key from the command that starts them. Each file records which
 key store holds its key. Systems without a secure store (or with
 `MCP_OAUTH_KEY_STORE=file`) keep the master key in
 `~/.config/mcp/oauth/master.key` instead, which protects credentials no better
@@ -258,6 +259,10 @@ source, sign builds with a stable local identity so "Always Allow" sticks:
 bun run sign:setup   # once: creates the "mcp-cli local" code-signing identity
 bun run build
 bun run sign         # signs dist/mcp-cli
+
+# Replace the installed binary with a new file; copying over it in place makes
+# macOS kill the new binary on launch (it checks the old signature it cached)
+cp dist/mcp-cli ~/.local/bin/mcp-cli.new && mv ~/.local/bin/mcp-cli.new ~/.local/bin/mcp-cli
 ```
 
 The first run of a newly signed binary prompts once more; choose "Always Allow"
