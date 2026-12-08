@@ -53,16 +53,16 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Build Linux x64
-        run: bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --minify --target=bun-linux-x64 src/index.ts --outfile dist/mcp-cli-linux-x64
+        run: bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --minify --target=bun-linux-x64 src/index.ts --outfile dist/mcp-cli-linux-x64
 
       - name: Build Linux ARM64
-        run: bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --minify --target=bun-linux-arm64 src/index.ts --outfile dist/mcp-cli-linux-arm64
+        run: bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --minify --target=bun-linux-arm64 src/index.ts --outfile dist/mcp-cli-linux-arm64
 
       - name: Build macOS x64
-        run: bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --minify --target=bun-darwin-x64 src/index.ts --outfile dist/mcp-cli-darwin-x64
+        run: bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --minify --target=bun-darwin-x64 src/index.ts --outfile dist/mcp-cli-darwin-x64
 
       - name: Build macOS ARM64
-        run: bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --minify --target=bun-darwin-arm64 src/index.ts --outfile dist/mcp-cli-darwin-arm64
+        run: bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --minify --target=bun-darwin-arm64 src/index.ts --outfile dist/mcp-cli-darwin-arm64
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4

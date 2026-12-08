@@ -209,11 +209,18 @@ async function spawnDaemon(
   debug(`[daemon-client] Spawning daemon for ${serverName}`);
 
   // From source, run daemon.ts; a compiled binary has no daemon.ts on disk, so it re-executes itself
-  // (built with Bun's .env and bunfig.toml autoload off). The daemon starts in the current folder,
-  // which may be untrusted, so from source it must not load that folder's .env or bunfig.toml either
+  // (built with Bun's cwd config autoload off). The daemon starts in the current folder, which may
+  // be untrusted, so from source it gets the same flags as src/index.ts's #! line
+  // (docs/untrusted-folders.md lists what each one closes)
   const daemonScript = join(import.meta.dir, 'daemon.ts');
   const entry = existsSync(daemonScript)
-    ? ['--no-env-file', `--config=${devNull}`, 'run', daemonScript]
+    ? [
+        '--no-env-file',
+        `--config=${devNull}`,
+        `--tsconfig-override=${devNull}`,
+        'run',
+        daemonScript,
+      ]
     : [];
 
   // Config carries resolved secrets and the master key comes from the OS store (which may

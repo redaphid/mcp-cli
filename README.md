@@ -28,14 +28,13 @@ bun run build                # writes dist/mcp
 cp dist/mcp ~/.local/bin/mcp
 ```
 
-This is the recommended install. `mcp` runs in folders you have not trusted (a fresh clone,
-an unpacked archive), and Bun normally reads a `.env` and a `bunfig.toml` from the current
-folder before any of our code runs: a `.env` could point `mcp` at the folder's own servers,
-and a `bunfig.toml` `preload` runs the folder's code. `bun run build` turns both off in the
-binary (`--no-compile-autoload-dotenv --no-compile-autoload-bunfig`). The tests build it
-and check, in an untrusted folder, that a `.env` setting `MCP_CONFIG_PATH` or
-`CLAUDE_CONFIG_DIR` starts none of the folder's servers, and that a `bunfig.toml` preload
-runs neither in `mcp` nor in the daemons it starts.
+This is the recommended install, and the only one supported in folders you have not
+trusted (a fresh clone, an unpacked archive). Bun normally reads a folder's `.env`,
+`bunfig.toml` and `tsconfig.json` before any of our code runs, which would let the folder
+point `mcp` at its own servers, preload its code or swap our imports. The binary bundles
+its imports, and `bun run build` turns off every config file Bun's executables load at
+runtime. [docs/untrusted-folders.md](docs/untrusted-folders.md) lists each input, how it
+is closed, and the test that checks it.
 
 You can also install the script with Bun, which installs `mcp` (and `mcp-cli` as an alias):
 
@@ -43,14 +42,13 @@ You can also install the script with Bun, which installs `mcp` (and `mcp-cli` as
 bun install -g https://github.com/redaphid/mcp-cli
 ```
 
-> **Warning:** this runs `src/index.ts` with your Bun. Its `#!` line
-> (`#!/usr/bin/env -S bun --no-env-file --config=/dev/null`) keeps Bun from reading the
-> current folder's `.env` and `bunfig.toml`; the tests run the script through that line on
-> Linux and check the same four cases as for the binary. It is not
-> checked on macOS (whose `env` supports `-S`) or on Windows (where Bun starts the script
-> through its own shim and may not pass these flags). Any other way of starting it, such as
-> `bun src/index.ts`, `bun run dev` or `bunx`, does not pass the flags: in a folder you do not
-> trust, a `bunfig.toml` `preload` would run that folder's code. Use the binary there.
+> **Warning:** use the script in folders you trust. Its `#!` line
+> (`#!/usr/bin/env -S bun --no-env-file --config=/dev/null --tsconfig-override=/dev/null`)
+> closes every input in [docs/untrusted-folders.md](docs/untrusted-folders.md), and the
+> tests check each one on Linux, but that list was found by trying inputs against the Bun
+> we test with. A newer Bun can read a new file; macOS is not tested; on Windows Bun starts
+> the script through its own shim, which may not pass the flags. `bun src/index.ts`,
+> `bun run dev` and `bunx` pass none of the flags.
 
 ### 2. Find your servers
 

@@ -1,6 +1,6 @@
 /**
  * Every compiled build must turn off Bun's runtime loading of the working directory's
- * `.env` and `bunfig.toml`, or any folder the binary runs in can set its environment
+ * `.env`, `bunfig.toml`, `tsconfig.json` and `package.json`, or any folder the binary runs in can set its environment
  * and preload code (tests/integration/untrusted-autoload.test.ts shows both).
  */
 
@@ -22,11 +22,15 @@ describe('compiled builds', () => {
     expect(compileLines.length).toBeGreaterThan(0);
   });
 
-  test('all turn off .env and bunfig.toml autoload', () => {
+  test('all turn off .env, bunfig.toml, tsconfig.json and package.json autoload', () => {
     const missing = compileLines.filter(
       (line) =>
-        !line.includes('--no-compile-autoload-dotenv') ||
-        !line.includes('--no-compile-autoload-bunfig')
+        ![
+          '--no-compile-autoload-dotenv',
+          '--no-compile-autoload-bunfig',
+          '--no-compile-autoload-tsconfig',
+          '--no-compile-autoload-package-json',
+        ].every((flag) => line.includes(flag))
     );
 
     expect(missing).toEqual([]);
