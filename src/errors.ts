@@ -344,6 +344,15 @@ export function invalidPromptArgsError(cause: string): CliError {
   };
 }
 
+export function invalidProtocolError(message: string): CliError {
+  return {
+    code: ErrorCode.CLIENT_ERROR,
+    type: 'INVALID_PROTOCOL',
+    message,
+    suggestion: 'Unset MCP_PROTOCOL for the initialize handshake (2025-11-25)',
+  };
+}
+
 export function invalidLogLevelError(level: string, levels: string[]): CliError {
   return {
     code: ErrorCode.CLIENT_ERROR,

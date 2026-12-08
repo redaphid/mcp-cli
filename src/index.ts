@@ -7,7 +7,8 @@
 
 import { parseCli } from './cli.js';
 import { runDaemonFromArgs } from './daemon.js';
-import { ErrorCode, formatCliError } from './errors.js';
+import { ErrorCode, formatCliError, invalidProtocolError } from './errors.js';
+import { protocolMode } from './primitives.js';
 
 async function main(): Promise<void> {
   const parsed = parseCli(process.argv.slice(2));
@@ -19,6 +20,13 @@ async function main(): Promise<void> {
   if (parsed.kind === 'error') {
     console.error(formatCliError(parsed.error));
     process.exit(parsed.error.code);
+  }
+
+  try {
+    protocolMode();
+  } catch (error) {
+    console.error(formatCliError(invalidProtocolError((error as Error).message)));
+    process.exit(ErrorCode.CLIENT_ERROR);
   }
 
   const { invocation } = parsed;

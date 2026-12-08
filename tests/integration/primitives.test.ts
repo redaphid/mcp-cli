@@ -515,11 +515,13 @@ describe('primitives', () => {
       });
     });
 
-    test('an unknown MCP_PROTOCOL value is refused', async () => {
+    test('an unknown MCP_PROTOCOL value is a usage error, refused before connecting', async () => {
       const result = await run(['ping', 'fx'], false, 'newest');
       expect({ code: result.exitCode, err: result.stderr }).toEqual({
-        code: 3,
-        err: expect.stringContaining('MCP_PROTOCOL must be legacy, auto or a revision'),
+        code: 1,
+        err: expect.stringContaining(
+          "Error [INVALID_PROTOCOL]: MCP_PROTOCOL must be legacy, auto or a revision such as 2026-07-28; got 'newest'"
+        ),
       });
     });
   });
