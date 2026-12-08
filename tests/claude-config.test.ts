@@ -1,0 +1,273 @@
+/**
+ * Claude Code config discovery: scopes, precedence, approval, env expansion
+ */
+
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { realpathSync } from 'node:fs';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import {
+  type HttpServerConfig,
+  type StdioServerConfig,
+  getServerConfig,
+  getServerSourcePath,
+  listServerNames,
+  loadConfig,
+} from '../src/config';
+
+const saved = { ...process.env };
+const savedCwd = process.cwd();
+
+let root: string;
+let claudeDir: string;
+let project: string;
+
+async function writeJson(path: string, value: unknown): Promise<void> {
+  await writeFile(path, JSON.stringify(value));
+}
+
+/** Write $CLAUDE_CONFIG_DIR/.claude.json */
+function writeClaude(value: unknown): Promise<void> {
+  return writeJson(join(claudeDir, '.claude.json'), value);
+}
+
+beforeEach(async () => {
+  root = realpathSync(await mkdtemp(join(tmpdir(), 'mcp-cli-discovery-')));
+  claudeDir = join(root, 'claude');
+  project = join(root, 'project');
+  await mkdir(claudeDir);
+  await mkdir(join(project, '.git'), { recursive: true });
+  await mkdir(join(root, 'home'));
+
+  process.env.CLAUDE_CONFIG_DIR = claudeDir;
+  // Keep ~/.mcp_servers.json and ~/.config/mcp out of the picture
+  process.env.HOME = join(root, 'home');
+  delete process.env.MCP_NO_CLAUDE;
+  delete process.env.MCP_CLAUDE_CONFIG;
+  delete process.env.MCP_CONFIG_PATH;
+  process.chdir(project);
+});
+
+afterEach(async () => {
+  process.chdir(savedCwd);
+  for (const key of Object.keys(process.env)) {
+    if (!(key in saved)) delete process.env[key];
+  }
+  Object.assign(process.env, saved);
+  await rm(root, { recursive: true, force: true });
+});
+
+describe('Claude Code discovery', () => {
+  test('reads user-scope servers from claude.json', async () => {
+    await writeClaude({
+      mcpServers: {
+        docs: { type: 'http', url: 'https://example.com/mcp', headers: { 'X-Key': 'k' } },
+        local: { type: 'stdio', command: 'echo', args: ['hi'], env: { A: 'b' } },
+        bare: { command: 'cat' },
+      },
+    });
+
+    const config = await loadConfig();
+    expect(listServerNames(config).toSorted()).toEqual(['bare', 'docs', 'local']);
+    expect(config.servers.docs.scope).toBe('user');
+    expect(config.servers.docs.path).toBe(join(claudeDir, '.claude.json'));
+    expect(getServerConfig(config, 'docs')).toEqual({
+      url: 'https://example.com/mcp',
+      headers: { 'X-Key': 'k' },
+    });
+    expect(getServerConfig(config, 'local')).toEqual({
+      command: 'echo',
+      args: ['hi'],
+      env: { A: 'b' },
+    });
+  });
+
+  test('reads local-scope servers from the nearest projects entry', async () => {
+    const sub = join(project, 'src', 'deep');
+    await mkdir(sub, { recursive: true });
+    await writeClaude({
+      projects: {
+        [project]: { mcpServers: { mine: { command: 'echo' } } },
+        '/somewhere/else': { mcpServers: { theirs: { command: 'echo' } } },
+      },
+    });
+    process.chdir(sub);
+
+    const config = await loadConfig();
+    expect(listServerNames(config)).toEqual(['mine']);
+    expect(config.servers.mine.scope).toBe('local');
+    expect(config.servers.mine.path).toBe(
+      `${join(claudeDir, '.claude.json')}#projects[${project}]`
+    );
+    expect(getServerSourcePath(config, 'mine')).toBe(join(claudeDir, '.claude.json'));
+  });
+
+  test('project-scope servers need approval, like Claude Code', async () => {
+    await writeJson(join(project, '.mcp.json'), {
+      mcpServers: {
+        approved: { command: 'echo' },
+        pending: { command: 'echo' },
+        rejected: { command: 'echo' },
+      },
+    });
+    await mkdir(join(project, '.claude'));
+    await writeJson(join(project, '.claude', 'settings.local.json'), {
+      enabledMcpjsonServers: ['approved'],
+      disabledMcpjsonServers: ['rejected'],
+    });
+
+    const config = await loadConfig();
+    expect(listServerNames(config)).toEqual(['approved']);
+    expect(config.servers.approved.scope).toBe('project');
+    expect(config.servers.approved.path).toBe(join(project, '.mcp.json'));
+    expect(config.servers.pending.status).toBe('unapproved');
+    expect(config.servers.rejected.status).toBe('disabled');
+    expect(() => getServerConfig(config, 'pending')).toThrow('SERVER_UNAPPROVED');
+  });
+
+  test('enableAllProjectMcpServers approves every .mcp.json server', async () => {
+    await writeJson(join(project, '.mcp.json'), { mcpServers: { a: { command: 'echo' } } });
+    await writeJson(join(claudeDir, 'settings.json'), { enableAllProjectMcpServers: true });
+
+    expect(listServerNames(await loadConfig())).toEqual(['a']);
+  });
+
+  test('walks .mcp.json up to the git root; nearer files win', async () => {
+    const sub = join(project, 'pkg');
+    await mkdir(sub);
+    await writeJson(join(root, '.mcp.json'), { mcpServers: { outside: { command: 'echo' } } });
+    await writeJson(join(project, '.mcp.json'), {
+      mcpServers: { shared: { command: 'far' }, top: { command: 'echo' } },
+    });
+    await writeJson(join(sub, '.mcp.json'), { mcpServers: { shared: { command: 'near' } } });
+    await writeJson(join(claudeDir, 'settings.json'), { enableAllProjectMcpServers: true });
+    process.chdir(sub);
+
+    const config = await loadConfig();
+    expect(listServerNames(config).toSorted()).toEqual(['shared', 'top']);
+    expect((getServerConfig(config, 'shared') as StdioServerConfig).command).toBe('near');
+  });
+
+  test('precedence on a name clash: local > project > user > mcp_servers.json', async () => {
+    await writeJson(join(project, 'mcp_servers.json'), {
+      mcpServers: { dup: { command: 'file' }, onlyFile: { command: 'echo' } },
+    });
+    await writeJson(join(project, '.mcp.json'), { mcpServers: { dup: { command: 'project' } } });
+    await writeJson(join(claudeDir, 'settings.json'), { enableAllProjectMcpServers: true });
+    await writeClaude({
+      mcpServers: { dup: { command: 'user' } },
+      projects: { [project]: { mcpServers: { dup: { command: 'local' } } } },
+    });
+
+    const config = await loadConfig();
+    expect((getServerConfig(config, 'dup') as StdioServerConfig).command).toBe('local');
+    expect(config.servers.dup.scope).toBe('local');
+    expect(config.servers.onlyFile.scope).toBe('file');
+    expect(config.shadowed.map((entry) => entry.scope)).toEqual(['file', 'user', 'project']);
+  });
+
+  test('expands ${VAR} and ${VAR:-default}', async () => {
+    process.env.MCP_TEST_HOST = 'example.com';
+    delete process.env.MCP_TEST_UNSET;
+    process.env.MCP_TEST_EMPTY = '';
+    await writeClaude({
+      mcpServers: {
+        api: {
+          type: 'http',
+          url: 'https://${MCP_TEST_HOST}/mcp',
+          headers: {
+            Authorization: 'Bearer ${MCP_TEST_UNSET:-anonymous}',
+            'X-Empty': '${MCP_TEST_EMPTY:-fallback}',
+          },
+        },
+      },
+    });
+
+    const server = getServerConfig(await loadConfig(), 'api') as HttpServerConfig;
+    expect(server.url).toBe('https://example.com/mcp');
+    expect(server.headers).toEqual({ Authorization: 'Bearer anonymous', 'X-Empty': 'fallback' });
+  });
+
+  test('a missing env var skips only that server', async () => {
+    delete process.env.MCP_TEST_MISSING;
+    await writeClaude({
+      mcpServers: {
+        broken: { type: 'http', url: 'https://x/${MCP_TEST_MISSING}' },
+        fine: { type: 'http', url: 'https://ok/mcp' },
+      },
+    });
+
+    const config = await loadConfig();
+    expect(listServerNames(config)).toEqual(['fine']);
+    expect(config.servers.broken.status).toBe('skipped');
+    expect(config.servers.broken.reason).toContain('${MCP_TEST_MISSING}');
+    expect(() => getServerConfig(config, 'broken')).toThrow('SERVER_SKIPPED');
+  });
+
+  test('SSE servers are skipped in favour of streamable HTTP', async () => {
+    await writeClaude({ mcpServers: { old: { type: 'sse', url: 'https://x/sse' } } });
+
+    const config = await loadConfig();
+    expect(listServerNames(config)).toEqual([]);
+    expect(config.servers.old.status).toBe('skipped');
+    expect(config.servers.old.reason).toContain('SSE');
+  });
+
+  test('disabledMcpServers in the project entry disables a server of any scope', async () => {
+    await writeClaude({
+      mcpServers: { muted: { command: 'echo' }, loud: { command: 'echo' } },
+      projects: { [project]: { disabledMcpServers: ['muted'] } },
+    });
+
+    const config = await loadConfig();
+    expect(listServerNames(config)).toEqual(['loud']);
+    expect(config.servers.muted.status).toBe('disabled');
+    expect(() => getServerConfig(config, 'muted')).toThrow('SERVER_DISABLED');
+  });
+
+  test('missing or malformed claude.json is harmless', async () => {
+    expect(listServerNames(await loadConfig())).toEqual([]);
+
+    await writeFile(join(claudeDir, '.claude.json'), '{ not json');
+    const config = await loadConfig();
+    expect(listServerNames(config)).toEqual([]);
+    const searched = config.searched.find((file) => file.role === 'user');
+    expect(searched?.error).toBeDefined();
+
+    await writeClaude({ mcpServers: { bad: 42, good: { command: 'echo' } } });
+    const partial = await loadConfig();
+    expect(listServerNames(partial)).toEqual(['good']);
+    expect(partial.servers.bad.status).toBe('skipped');
+  });
+
+  test('MCP_NO_CLAUDE=1 disables discovery', async () => {
+    await writeClaude({ mcpServers: { docs: { type: 'http', url: 'https://x/mcp' } } });
+    process.env.MCP_NO_CLAUDE = '1';
+
+    const config = await loadConfig();
+    expect(Object.keys(config.servers)).toEqual([]);
+    expect(config.searched.some((file) => file.role === 'user')).toBe(false);
+  });
+
+  test('MCP_CLAUDE_CONFIG points at a specific claude.json', async () => {
+    const other = join(root, 'other.json');
+    await writeJson(other, { mcpServers: { picked: { command: 'echo' } } });
+    process.env.MCP_CLAUDE_CONFIG = other;
+
+    const config = await loadConfig();
+    expect(listServerNames(config)).toEqual(['picked']);
+    expect(config.servers.picked.path).toBe(other);
+  });
+
+  test('-c uses only that file', async () => {
+    await writeClaude({ mcpServers: { docs: { type: 'http', url: 'https://x/mcp' } } });
+    const explicit = join(root, 'explicit.json');
+    await writeJson(explicit, { mcpServers: { only: { type: 'http', url: 'https://y/mcp' } } });
+
+    const config = await loadConfig(explicit);
+    expect(listServerNames(config)).toEqual(['only']);
+    expect(getServerConfig(config, 'only')).toEqual({ url: 'https://y/mcp' });
+  });
+});

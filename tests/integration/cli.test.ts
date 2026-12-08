@@ -82,7 +82,7 @@ describe('CLI Integration Tests', () => {
       const result = await $`bun run ${cliPath} --help`.nothrow();
 
       expect(result.exitCode).toBe(0);
-      expect(result.stdout.toString()).toContain('mcp-cli');
+      expect(result.stdout.toString()).toContain('mcp');
       expect(result.stdout.toString()).toContain('Usage:');
       expect(result.stdout.toString()).toContain('Options:');
     });
@@ -94,27 +94,55 @@ describe('CLI Integration Tests', () => {
       const result = await $`bun run ${cliPath} --version`.nothrow();
 
       expect(result.exitCode).toBe(0);
-      expect(result.stdout.toString()).toMatch(/mcp-cli v\d+\.\d+\.\d+/);
+      expect(result.stdout.toString()).toMatch(/mcp v\d+\.\d+\.\d+/);
     });
   });
 
-  describe('list command', () => {
-    test('lists servers and tools', async () => {
-      const result = await runCli([]);
+  describe('ls command', () => {
+    test('lists servers with scope, transport, tool count and status', async () => {
+      const result = await runCli(['ls']);
 
       expect(result.exitCode).toBe(0);
-      expect(result.stdout).toContain('filesystem');
-      // Should contain filesystem tools
-      expect(result.stdout).toMatch(/read_file|list_directory|write_file/);
+      expect(result.stdout).toContain('NAME');
+      expect(result.stdout).toMatch(/filesystem\s+file\s+stdio\s+\d+\s+ok/);
     });
 
-    test('lists with descriptions using -d flag', async () => {
-      const result = await runCli(['-d']);
+    test('-q prints names only', async () => {
+      const result = await runCli(['ls', '-q']);
 
       expect(result.exitCode).toBe(0);
-      expect(result.stdout).toContain('filesystem');
-      // Descriptions should be present (checking for common patterns)
-      expect(result.stdout.length).toBeGreaterThan(100);
+      expect(result.stdout.trim()).toBe('filesystem');
+    });
+
+    test('--format json', async () => {
+      const result = await runCli(['server', 'ls', '--format', 'json']);
+
+      expect(result.exitCode).toBe(0);
+      const [row] = JSON.parse(result.stdout);
+      expect(row).toMatchObject({
+        name: 'filesystem',
+        scope: 'file',
+        transport: 'stdio',
+        status: 'ok',
+      });
+      expect(row.tools).toBeGreaterThan(0);
+    });
+  });
+
+  describe('tool ls command', () => {
+    test('lists tools with descriptions', async () => {
+      const result = await runCli(['tool', 'ls', 'filesystem']);
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toMatch(/SERVER\s+TOOL\s+DESCRIPTION/);
+      expect(result.stdout).toMatch(/filesystem\s+read_file/);
+    });
+
+    test('-q prints server/tool', async () => {
+      const result = await runCli(['tools', '-q']);
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout.split('\n')).toContain('filesystem/read_file');
     });
   });
 
@@ -128,7 +156,7 @@ describe('CLI Integration Tests', () => {
     });
 
     test('searches with descriptions', async () => {
-      const result = await runCli(['grep', '*directory*', '-d']);
+      const result = await runCli(['grep', '*directory*', '--no-trunc']);
 
       expect(result.exitCode).toBe(0);
       expect(result.stdout).toContain('filesystem');
@@ -143,39 +171,58 @@ describe('CLI Integration Tests', () => {
     });
   });
 
-  describe('info command (server)', () => {
-    test('shows server details', async () => {
-      const result = await runCli(['info', 'filesystem']);
+  describe('inspect command (server)', () => {
+    test('shows server details as JSON', async () => {
+      const result = await runCli(['inspect', 'filesystem']);
 
       expect(result.exitCode).toBe(0);
-      expect(result.stdout).toContain('Server:');
-      expect(result.stdout).toContain('filesystem');
-      expect(result.stdout).toContain('Transport:');
-      expect(result.stdout).toContain('Tools');
+      const details = JSON.parse(result.stdout);
+      expect(details).toMatchObject({
+        name: 'filesystem',
+        scope: 'file',
+        source: configPath,
+        transport: 'stdio',
+        status: 'ok',
+      });
+      expect(details.config.env).toEqual({ npm_config_registry: '<redacted>' });
+      expect(details.tools.length).toBeGreaterThan(0);
+    });
+
+    test('--show-secrets and --format template', async () => {
+      const result = await runCli([
+        'server',
+        'inspect',
+        'filesystem',
+        '--show-secrets',
+        '--format',
+        '{{.config.env.npm_config_registry}}',
+      ]);
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout.trim()).toBe('https://registry.npmjs.org');
     });
 
     test('errors on unknown server', async () => {
-      const result = await runCli(['info', 'nonexistent_server']);
+      const result = await runCli(['inspect', 'nonexistent_server']);
 
       expect(result.exitCode).toBe(1);
       expect(result.stderr).toContain('not found');
     });
   });
 
-  describe('info command (tool)', () => {
-    test('shows tool schema', async () => {
-      const result = await runCli(['info', 'filesystem', 'read_file']);
+  describe('inspect command (tool)', () => {
+    test('shows tool schema as JSON', async () => {
+      const result = await runCli(['inspect', 'filesystem/read_file']);
 
       expect(result.exitCode).toBe(0);
-      expect(result.stdout).toContain('Tool:');
-      expect(result.stdout).toContain('read_file');
-      expect(result.stdout).toContain('Server:');
-      expect(result.stdout).toContain('filesystem');
-      expect(result.stdout).toContain('Input Schema:');
+      const tool = JSON.parse(result.stdout);
+      expect(tool.server).toBe('filesystem');
+      expect(tool.name).toBe('read_file');
+      expect(tool.inputSchema.type).toBe('object');
     });
 
     test('errors on unknown tool', async () => {
-      const result = await runCli(['info', 'filesystem', 'nonexistent_tool']);
+      const result = await runCli(['tool', 'inspect', 'filesystem', 'nonexistent_tool']);
 
       expect(result.exitCode).toBe(1);
       expect(result.stderr).toContain('not found');
@@ -221,6 +268,23 @@ describe('CLI Integration Tests', () => {
       expect(output).toMatch(/denied|error|not found|outside|allowed/i);
     });
 
+    test('builds arguments from --arg pairs', async () => {
+      const result = await runCli(['run', 'filesystem/read_file', '--arg', `path=${testFilePath}`]);
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain('Hello from test file!');
+    });
+
+    test('reads JSON arguments from stdin', async () => {
+      const cliPath = join(import.meta.dir, '..', '..', 'src', 'index.ts');
+      const input = JSON.stringify({ path: testFilePath });
+      const result =
+        await $`echo ${input} | MCP_NO_DAEMON=1 bun run ${cliPath} -c ${configPath} call filesystem read_file`.nothrow();
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout.toString()).toContain('Hello from test file!');
+    });
+
     test('handles invalid JSON arguments', async () => {
       const result = await runCli(['call', 'filesystem', 'read_file', 'not valid json']);
 
@@ -263,7 +327,7 @@ describe('CLI Integration Tests', () => {
   describe('error handling', () => {
     test('handles missing config gracefully', async () => {
       const cliPath = join(import.meta.dir, '..', '..', 'src', 'index.ts');
-      const result = await $`bun run ${cliPath} -c /nonexistent/config.json`.nothrow();
+      const result = await $`bun run ${cliPath} -c /nonexistent/config.json ls`.nothrow();
 
       expect(result.exitCode).toBe(1);
       expect(result.stderr.toString()).toContain('not found');
@@ -336,22 +400,22 @@ describe('HTTP Transport Integration Tests', () => {
 
   describe('list command with HTTP server', () => {
     test('lists HTTP server and its tools', async () => {
-      const result = await runCli([]);
+      const result = await runCli(['ls']);
 
       expect(result.exitCode).toBe(0);
-      expect(result.stdout).toContain('deepwiki');
+      expect(result.stdout).toMatch(/deepwiki\s+file\s+http\s+\d+\s+ok/);
     });
   });
 
-  describe('info command with HTTP server', () => {
+  describe('inspect command with HTTP server', () => {
     test('shows HTTP server details', async () => {
-      const result = await runCli(['info', 'deepwiki']);
+      const result = await runCli(['inspect', 'deepwiki']);
 
       expect(result.exitCode).toBe(0);
-      expect(result.stdout).toContain('Server:');
-      expect(result.stdout).toContain('deepwiki');
-      expect(result.stdout).toContain('Transport:');
-      expect(result.stdout).toContain('HTTP');
+      const details = JSON.parse(result.stdout);
+      expect(details.name).toBe('deepwiki');
+      expect(details.transport).toBe('http');
+      expect(details.config.url).toBe('https://mcp.deepwiki.com/mcp');
     });
   });
 
