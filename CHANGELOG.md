@@ -9,6 +9,8 @@
 - **`mcp config`** - Each server's scope, status and source file, shadowed servers, and every file searched
 - **`--format json` and templates** (`'{{.name}}'`) on `ls`, `tool ls`, `grep`, `inspect` and `config`; `-q` for names; `ls -a` shows disabled, unapproved and skipped servers
 - **`mcp call --arg key=value`** - Repeatable tool arguments; values that parse as JSON are JSON
+- **Every server primitive has a command** - `resource ls`, `resource template ls`, `resource watch <server> <uri>...`, `prompt ls`, `prompt get <server> <prompt> [key=value...]` (or `<server>/<prompt>`, `--arg`), `complete <server> <prompt|uri-template> <argument> <prefix>`, `log <server> [level]` and `ping <server>`. Each checks the capability the server declared before sending (`CAPABILITY_NOT_ADVERTISED`), walks every `nextCursor` page, and keeps the JSON-RPC error code in its message. `resource cat -o <file>` writes a resource to a file, decoding blobs
+- **Protocol eras** - `MCP_PROTOCOL=auto` negotiates revision 2026-07-28 (`server/discover`) and falls back to the `initialize` handshake; a revision pins it. `server inspect` shows `era`, `protocolVersion`, `serverInfo` and `capabilities`. Against a 2026-07-28 server `ping` times `server/discover`, `resource watch` uses `subscriptions/listen`, and `log` is refused, since that revision removed `ping`, `logging/setLevel` and `resources/subscribe`
 
 ### Changed
 
