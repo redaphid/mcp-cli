@@ -9,7 +9,7 @@
  * or `enabledMcpjsonServers` in a settings file or the project entry.
  */
 
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 
@@ -98,7 +98,7 @@ function projectDirs(start: string): string[] {
   let dir = start;
   for (;;) {
     dirs.push(dir);
-    if (existsSync(join(dir, '.git'))) return dirs;
+    if (hasGitEntry(dir)) return dirs;
     const parent = dirname(dir);
     if (parent === dir) return [start];
     dir = parent;
@@ -118,31 +118,48 @@ function findProjectEntry(
   return undefined;
 }
 
+/** True when `dir` holds a `.git` entry of any kind, a dangling symlink included */
+function hasGitEntry(dir: string): boolean {
+  try {
+    lstatSync(join(dir, '.git'));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * The checkout a git root belongs to: for a linked worktree (`.git` is a file pointing
- * into `<main>/.git/worktrees/<name>`, which has a `commondir`), the main checkout's
- * root; otherwise the root itself (a submodule's `.git` file has no `commondir`).
+ * The checkout a git root belongs to: for a linked worktree, the main checkout's root;
+ * otherwise the root itself.
  *
- * The `.git` file and everything it points at may be forged (an unpacked archive or a
- * synced folder can hold any `.git` file), so the main checkout's key is used only when
- * the admin dir really is `<main>/.git/worktrees/<name>` and its `gitdir` backlink, which
- * lives inside the main repository, names this very worktree. Anything else fails closed
- * to the root itself.
+ * Every link here may be planted (an unpacked archive or a synced folder can hold any
+ * `.git` entry, symlinks included), so the key is derived from what this folder is, never
+ * from where a link leads. The main checkout's key is used only when all of these hold,
+ * and anything else fails closed to the root itself:
+ * - `<root>/.git` is a regular file, not a symlink or a directory;
+ * - the admin dir it names is `<main>/.git/worktrees/<name>` (by real path);
+ * - that admin dir's `gitdir` backlink, which lives inside the main repository, names a
+ *   `.git` whose folder is this root (by real path, not following the `.git` itself).
+ *
+ * Known limit, as in git: a worktree deleted with `rm -rf` leaves its admin dir, and a
+ * folder recreated at the same path counts as that worktree until `git worktree prune`.
  */
 function mainCheckoutRoot(gitRoot: string): string {
   try {
     const dotGit = join(gitRoot, '.git');
+    if (!lstatSync(dotGit).isFile()) return gitRoot;
     const match = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, 'utf8'));
     if (!match) return gitRoot;
     const gitDir = realDir(resolve(gitRoot, match[1].trim()));
     const common = realDir(resolve(gitDir, readFileSync(join(gitDir, 'commondir'), 'utf8').trim()));
     if (basename(common) !== '.git') return gitRoot;
     if (dirname(gitDir) !== join(common, 'worktrees')) return gitRoot;
-    const backlink = readFileSync(join(gitDir, 'gitdir'), 'utf8').trim();
-    if (realDir(resolve(gitDir, backlink)) !== realDir(dotGit)) return gitRoot;
+    const backlink = resolve(gitDir, readFileSync(join(gitDir, 'gitdir'), 'utf8').trim());
+    if (basename(backlink) !== '.git') return gitRoot;
+    if (realDir(dirname(backlink)) !== gitRoot) return gitRoot;
     return dirname(common);
   } catch {
-    return gitRoot; // a .git directory (EISDIR), or no commondir/gitdir: not a linked worktree
+    return gitRoot; // no commondir or gitdir: a submodule or not a linked worktree
   }
 }
 
@@ -152,7 +169,7 @@ function mainCheckoutRoot(gitRoot: string): string {
  */
 function trustKey(dirs: string[]): string {
   const last = dirs[dirs.length - 1];
-  return existsSync(join(last, '.git')) ? mainCheckoutRoot(last) : dirs[0];
+  return hasGitEntry(last) ? mainCheckoutRoot(last) : dirs[0];
 }
 
 /**

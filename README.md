@@ -464,12 +464,17 @@ Otherwise `mcp` merges these sources. On a name clash the first wins, mirroring 
   the `~/.claude.json` project entry. A repo's own `.claude/settings.json` and
   `.claude/settings.local.json` count only once you have accepted Claude Code's trust dialog
   for that repository: `projects["<git root>"].hasTrustDialogAccepted` in `~/.claude.json`
-  (the main checkout's root for a linked worktree, only when the main repository's own
-  `worktrees/<name>/gitdir` record points back at it, so a hand-made `.git` file cannot
-  borrow another repo's trust; the folder itself outside a repository). As in
-  Claude Code, trusting a parent folder does not count, so a repo cloned under a trusted
-  folder cannot approve its own commands. Others
-  show as `unapproved` in `mcp ls -a`; `disabledMcpjsonServers` marks them `disabled`.
+  (the folder itself outside a repository). As in Claude Code, trusting a parent folder
+  does not count, so a repo cloned under a trusted folder cannot approve its own commands.
+  Others show as `unapproved` in `mcp ls -a`; `disabledMcpjsonServers` marks them
+  `disabled`.
+- A linked worktree uses its main checkout's trust only when its `.git` is a regular file
+  (not a symlink), the admin dir it names is `<main>/.git/worktrees/<name>`, and that admin
+  dir's `gitdir` record, which lives in the main repository, names this very folder. Any
+  other `.git` (a symlink to a real worktree's `.git`, a hand-made file, a symlinked admin
+  dir) is keyed on the folder itself, so it borrows no trust. Known limit, as in git: after
+  `rm -rf` of a worktree (without `git worktree remove`), a folder recreated at that exact
+  path counts as the worktree until `git worktree prune`.
 - An entry that cannot run (`unapproved`, `skipped`) never hides a working lower-scope
   server of the same name; `mcp ls -a` and `mcp config` show it as shadowed.
 - Local scope uses the `~/.claude.json` project entry for the current directory, else the

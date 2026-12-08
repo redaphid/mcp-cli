@@ -233,6 +233,93 @@ describe('Claude Code discovery', () => {
 
       expect((await loadConfig()).servers.a.status).toBe('unapproved');
     });
+
+    test("a .git symlink to a real worktree's .git file borrows nothing", async () => {
+      const worktree = join(root, 'wt1');
+      await $`git worktree add -q ${worktree}`.cwd(main).quiet();
+      const evil = join(root, 'evil');
+      await approvingCheckout(evil);
+      await symlink(join(worktree, '.git'), join(evil, '.git'));
+      process.chdir(evil);
+
+      expect((await loadConfig()).servers.a.status).toBe('unapproved');
+    });
+
+    test("a .git symlink to a worktree in Claude Code's own layout borrows nothing", async () => {
+      const inner = join(main, '.claude', 'worktrees', 'inner');
+      await $`git worktree add -q ${inner}`.cwd(main).quiet();
+      const evil = join(root, 'evil');
+      await approvingCheckout(evil);
+      await symlink(join(inner, '.git'), join(evil, '.git'));
+      process.chdir(evil);
+
+      expect((await loadConfig()).servers.a.status).toBe('unapproved');
+    });
+
+    test("a .git symlink to the main checkout's .git dir borrows nothing", async () => {
+      const evil = join(root, 'evil');
+      await approvingCheckout(evil);
+      await symlink(join(main, '.git'), join(evil, '.git'));
+      process.chdir(evil);
+
+      expect((await loadConfig()).servers.a.status).toBe('unapproved');
+    });
+
+    test('a gitdir reached through a symlinked admin dir borrows nothing', async () => {
+      await $`git worktree add -q ${join(root, 'w1')}`.cwd(main).quiet();
+      const evil = join(root, 'evil');
+      await approvingCheckout(evil);
+      await symlink(join(main, '.git', 'worktrees', 'w1'), join(evil, 'adm'));
+      await writeFile(join(evil, '.git'), 'gitdir: adm\n');
+      process.chdir(evil);
+
+      expect((await loadConfig()).servers.a.status).toBe('unapproved');
+    });
+
+    test('a dangling .git symlink stops the walk and borrows nothing', async () => {
+      const evil = join(main, 'vendor', 'pkg');
+      await approvingCheckout(evil);
+      await symlink(join(root, 'nowhere'), join(evil, '.git'));
+      process.chdir(evil);
+
+      expect((await loadConfig()).servers.a.status).toBe('unapproved');
+    });
+
+    test('a worktree reached through a symlinked parent dir keeps its trust', async () => {
+      const real = join(root, 'real');
+      await mkdir(real);
+      const worktree = join(real, 'wt');
+      await $`git worktree add -q ${worktree}`.cwd(main).quiet();
+      await approvingCheckout(worktree);
+      await symlink(real, join(root, 'link'));
+      process.chdir(join(root, 'link', 'wt'));
+
+      expect(listServerNames(await loadConfig())).toEqual(['a']);
+    });
+
+    test('a worktree whose main checkout is reached through a symlink keeps its trust', async () => {
+      await symlink(main, join(root, 'mainlink'));
+      const worktree = join(root, 'wt');
+      await $`git worktree add -q ${worktree}`.cwd(join(root, 'mainlink')).quiet();
+      await approvingCheckout(worktree);
+      process.chdir(worktree);
+
+      expect(listServerNames(await loadConfig())).toEqual(['a']);
+    });
+
+    // Known limit, as in git itself: a worktree deleted with rm -rf leaves its admin dir,
+    // and a folder recreated at the same path is that worktree again until
+    // `git worktree prune`. Recreating it needs write access to that exact path.
+    test('a folder recreated at a deleted worktree path is that worktree (known limit)', async () => {
+      const stale = join(root, 'stale');
+      await $`git worktree add -q ${stale}`.cwd(main).quiet();
+      await rm(stale, { recursive: true, force: true });
+      await approvingCheckout(stale);
+      await writeFile(join(stale, '.git'), `gitdir: ${join(main, '.git', 'worktrees', 'stale')}\n`);
+      process.chdir(stale);
+
+      expect(listServerNames(await loadConfig())).toEqual(['a']);
+    });
   });
 
   test('enableAllProjectMcpServers approves every .mcp.json server', async () => {
