@@ -11,6 +11,16 @@ import { callCommand } from './commands/call.js';
 import { configCommand } from './commands/config.js';
 import { grepCommand } from './commands/grep.js';
 import { inspectCommand, parseTarget } from './commands/inspect.js';
+import {
+  completeCommand,
+  logCommand,
+  pingCommand,
+  promptGetCommand,
+  promptLsCommand,
+  resourceLsCommand,
+  resourceTemplateLsCommand,
+  resourceWatchCommand,
+} from './commands/primitives.js';
 import { serverLsCommand } from './commands/servers.js';
 import type { CommandOptions } from './commands/shared.js';
 import { resourceCatCommand, skillCommand, skillsCommand } from './commands/skills.js';
@@ -39,6 +49,7 @@ export type FlagKey =
   | 'noTrunc'
   | 'arg'
   | 'showSecrets'
+  | 'output'
   | 'help'
   | 'version';
 
@@ -62,6 +73,7 @@ export const FLAGS: Record<FlagKey, FlagSpec> = {
   noTrunc: { names: ['--no-trunc'], summary: "Don't truncate output" },
   arg: { names: ['--arg'], value: 'key=value', summary: 'Set one tool argument (repeatable)' },
   showSecrets: { names: ['--show-secrets'], summary: 'Show header and env values' },
+  output: { names: ['-o', '--output'], value: 'file', summary: 'Write the content to a file' },
   help: { names: ['-h', '--help'], summary: 'Show help' },
   version: { names: ['-v', '--version'], summary: 'Show version' },
 };
@@ -84,6 +96,7 @@ export interface ParsedFlags {
   noTrunc: boolean;
   arg: string[];
   showSecrets: boolean;
+  output?: string;
   help: boolean;
   version: boolean;
 }
@@ -264,12 +277,89 @@ export const COMMANDS: CommandSpec[] = [
       }),
   },
   {
+    name: 'resource ls',
+    aliases: ['resources', 'resource list'],
+    usage: 'resource ls <server> [-q] [--no-trunc] [--format table|json|<template>]',
+    summary: 'List resources (resources/list, every page)',
+    flags: ['quiet', 'noTrunc', 'format'],
+    check: count(1, 1, 'server'),
+    run: ({ args, options }) => resourceLsCommand(args[0], options),
+  },
+  {
+    name: 'resource template ls',
+    aliases: ['resource templates', 'resource template list'],
+    usage: 'resource template ls <server> [-q] [--no-trunc] [--format table|json|<template>]',
+    summary: 'List resource templates (resources/templates/list, every page)',
+    flags: ['quiet', 'noTrunc', 'format'],
+    check: count(1, 1, 'server'),
+    run: ({ args, options }) => resourceTemplateLsCommand(args[0], options),
+  },
+  {
     name: 'resource cat',
-    usage: 'resource cat <server> <uri>',
-    summary: 'Print a resource (unverified)',
+    usage: 'resource cat <server> <uri> [-o file]',
+    summary: 'Print a resource (unverified); -o writes it, blobs decoded, to a file',
+    flags: ['output'],
     check: count(2, 2, 'server uri'),
     run: ({ args, options }) =>
-      resourceCatCommand({ server: args[0], uri: args[1], configPath: options.configPath }),
+      resourceCatCommand({
+        server: args[0],
+        uri: args[1],
+        configPath: options.configPath,
+        output: options.output,
+      }),
+  },
+  {
+    name: 'resource watch',
+    usage: 'resource watch <server> <uri...> [--format json]',
+    summary: 'Print resource updates until Ctrl-C (subscribe, or subscriptions/listen)',
+    flags: ['format'],
+    check: count(2, Number.POSITIVE_INFINITY, 'server uri'),
+    run: ({ args, options }) => resourceWatchCommand(args[0], args.slice(1), options),
+  },
+  {
+    name: 'prompt ls',
+    aliases: ['prompts', 'prompt list'],
+    usage: 'prompt ls <server> [-q] [--no-trunc] [--format table|json|<template>]',
+    summary: 'List prompts and their arguments (* = required)',
+    flags: ['quiet', 'noTrunc', 'format'],
+    check: count(1, 1, 'server'),
+    run: ({ args, options }) => promptLsCommand(args[0], options),
+  },
+  {
+    name: 'prompt get',
+    usage: 'prompt get <server> <prompt> [key=value...|json] [--arg key=value...] [--format json]',
+    summary: 'Get a prompt with string arguments and print its messages',
+    flags: ['arg', 'format'],
+    check: checkServerTool(Number.POSITIVE_INFINITY),
+    run: async ({ args, options }) => {
+      const { server, tool, rest } = splitServerTool(args);
+      await promptGetCommand(server, tool ?? '', rest, options);
+    },
+  },
+  {
+    name: 'complete',
+    usage:
+      'complete <server> <prompt|uriTemplate> <argument> [prefix] [--arg key=value...] [--format json]',
+    summary: 'Complete a prompt argument or template variable (completion/complete)',
+    flags: ['arg', 'format'],
+    check: count(3, 4, 'server target argument prefix'),
+    run: ({ args, options }) => completeCommand(args[0], args[1], args[2], args[3] ?? '', options),
+  },
+  {
+    name: 'log',
+    usage: 'log <server> [level] [--format json]',
+    summary: 'Set the log level and print server log messages until Ctrl-C (legacy era)',
+    flags: ['format'],
+    check: count(1, 2, 'server level'),
+    run: ({ args, options }) => logCommand(args[0], args[1], options),
+  },
+  {
+    name: 'ping',
+    usage: 'ping <server> [--format json|<template>]',
+    summary: 'Time one round trip (ping; server/discover on 2026-07-28 servers)',
+    flags: ['format'],
+    check: count(1, 1, 'server'),
+    run: ({ args, options }) => pingCommand(args[0], options),
   },
   ...(['login', 'logout', 'status'] as const).map((action): CommandSpec => ({
     name: `auth ${action}`,
@@ -319,7 +409,11 @@ const SPELLINGS: Array<{ words: string[]; command: CommandSpec }> = COMMANDS.fla
 
 /** Management commands: first words of multi-word commands (server, tool, skill, ...) */
 export const GROUPS: string[] = [
-  ...new Set(SPELLINGS.filter((s) => s.words.length > 1).map((s) => s.words[0])),
+  ...new Set(
+    COMMANDS.flatMap((command) => [command.name, ...(command.aliases ?? [])])
+      .filter((spelling) => spelling.includes(' '))
+      .map((spelling) => spelling.split(' ')[0])
+  ),
 ];
 
 function topLevelWords(): string[] {
@@ -416,6 +510,11 @@ function mainHelp(): string {
     `  mcp call filesystem read_file '{"path":"./README.md"}'`,
     '  mcp call filesystem/read_file --arg path=./README.md',
     '  echo \'{"path":"./README.md"}\' | mcp call filesystem read_file',
+    '  mcp resource ls draw                       # resources, every page',
+    '  mcp resource cat draw skill://draw/SKILL.md',
+    '  mcp prompt get srv review lang=ts          # prompt messages as text',
+    '  mcp complete srv review lang t             # completion/complete',
+    '  mcp ping draw                              # one timed round trip',
     '',
     'Environment:',
     '  MCP_CONFIG_PATH        Same as -c/--config',
@@ -423,6 +522,7 @@ function mainHelp(): string {
     '  CLAUDE_CONFIG_DIR      Claude Code config dir (reads $CLAUDE_CONFIG_DIR/.claude.json)',
     '  MCP_CLAUDE_CONFIG      Path to the claude.json file to read',
     '  MCP_NO_DAEMON=1        Disable connection caching',
+    '  MCP_PROTOCOL           legacy (default), auto, or a revision such as 2026-07-28',
     '  MCP_DEBUG=1            Debug logging (same as -d)',
     '',
     "Run 'mcp COMMAND --help' for more information on a command.",
@@ -517,6 +617,7 @@ export function parseCli(input: string[]): ParseResult {
       if (key === 'arg') flags.arg.push(value);
       else if (key === 'config') flags.config = value;
       else if (key === 'format') flags.format = value;
+      else if (key === 'output') flags.output = value;
     } else {
       (flags as unknown as Record<string, boolean>)[key] = true;
     }
@@ -598,6 +699,7 @@ function run(command: CommandSpec, args: string[], flags: ParsedFlags): ParseRes
         noTrunc: flags.noTrunc,
         showSecrets: flags.showSecrets,
         argPairs: flags.arg,
+        output: flags.output,
       },
     },
   };

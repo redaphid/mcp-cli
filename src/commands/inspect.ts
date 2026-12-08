@@ -63,6 +63,10 @@ async function inspectServer(serverName: string, options: CommandOptions): Promi
       process.exitCode =
         probe.errorCode === ErrorCode.AUTH_ERROR ? ErrorCode.AUTH_ERROR : ErrorCode.NETWORK_ERROR;
     } else {
+      if (probe.summary?.era) details.era = probe.summary.era;
+      if (probe.summary?.protocolVersion) details.protocolVersion = probe.summary.protocolVersion;
+      if (probe.summary?.serverInfo) details.serverInfo = probe.summary.serverInfo;
+      if (probe.summary?.capabilities) details.capabilities = probe.summary.capabilities;
       if (probe.instructions) details.instructions = probe.instructions;
       if (probe.skillCount !== undefined) details.skillCount = probe.skillCount;
       details.tools = probe.tools;

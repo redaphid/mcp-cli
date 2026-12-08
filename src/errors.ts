@@ -286,6 +286,74 @@ export function resourceReadError(serverName: string, uri: string, cause: string
 }
 
 // ============================================================================
+// Primitive Errors (resources, prompts, completion, logging, ping)
+// ============================================================================
+
+/** Where each capability is defined in the 2025-11-25 spec, for the error text */
+const CAPABILITY_FEATURE: Record<string, string> = {
+  resources: 'resources',
+  'resources.subscribe': 'resource subscriptions',
+  prompts: 'prompts',
+  completions: 'argument completion',
+  logging: 'logging',
+};
+
+export function capabilityNotAdvertisedError(
+  serverName: string,
+  capability: string,
+  method: string
+): CliError {
+  return {
+    code: ErrorCode.CLIENT_ERROR,
+    type: 'CAPABILITY_NOT_ADVERTISED',
+    message: `Server "${serverName}" does not advertise the ${capability} capability`,
+    details: `Not sending ${method}: a client uses only the capabilities a server declares in initialize, and this server declares no ${CAPABILITY_FEATURE[capability] ?? capability}`,
+    suggestion: `Run 'mcp server inspect ${serverName}' to see what it advertises`,
+  };
+}
+
+export function methodRemovedError(
+  serverName: string,
+  protocolVersion: string,
+  method: string,
+  replacement: string
+): CliError {
+  return {
+    code: ErrorCode.CLIENT_ERROR,
+    type: 'METHOD_NOT_IN_REVISION',
+    message: `Server "${serverName}" speaks MCP ${protocolVersion}, which has no ${method}`,
+    details: `Not sending ${method}: ${replacement}`,
+  };
+}
+
+export function primitiveRequestError(serverName: string, method: string, cause: string): CliError {
+  return {
+    code: ErrorCode.SERVER_ERROR,
+    type: 'REQUEST_FAILED',
+    message: `${method} failed on server "${serverName}"`,
+    details: cause,
+  };
+}
+
+export function invalidPromptArgsError(cause: string): CliError {
+  return {
+    code: ErrorCode.CLIENT_ERROR,
+    type: 'INVALID_PROMPT_ARGUMENTS',
+    message: `Invalid prompt arguments: ${cause}`,
+    suggestion: `Pass key=value words, one JSON object of strings, or --arg key=value`,
+  };
+}
+
+export function invalidLogLevelError(level: string, levels: string[]): CliError {
+  return {
+    code: ErrorCode.CLIENT_ERROR,
+    type: 'INVALID_LOG_LEVEL',
+    message: `Unknown log level "${level}"`,
+    details: `Levels (RFC 5424, least severe first): ${levels.join(', ')}`,
+  };
+}
+
+// ============================================================================
 // Argument Errors
 // ============================================================================
 

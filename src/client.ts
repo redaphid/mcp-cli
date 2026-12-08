@@ -30,6 +30,7 @@ import {
   createNonInteractiveOAuthProvider,
   normalizeMissingOAuthCredentialsError,
 } from './oauth.js';
+import { type OpName, type OpParams, type OpResults, protocolMode, runOp } from './primitives.js';
 import { redactText } from './redact.js';
 import { withServerName } from './sdk-warnings.js';
 import {
@@ -64,6 +65,8 @@ export interface McpConnection {
   getSkill: (uri: string) => Promise<SkillLookup>;
   readSkillFile: (skill: Skill, ref?: string) => Promise<SkillFileContent>;
   readResource: (uri: string) => Promise<FileContent[]>;
+  /** A server primitive beyond tools (resources, prompts, completion, ping); see primitives.ts */
+  op: <K extends OpName>(op: K, params: OpParams[K]) => Promise<OpResults[K]>;
   close: () => Promise<void>;
   isDaemon: boolean;
 }
@@ -281,6 +284,8 @@ export async function connectToServer(
   const stderrChunks: string[] = [];
 
   return withRetry(async () => {
+    // MCP_PROTOCOL opts into era negotiation; the default stays the legacy handshake
+    const mode = protocolMode();
     const client = new Client(
       {
         name: 'mcp-cli',
@@ -288,6 +293,7 @@ export async function connectToServer(
       },
       {
         capabilities: {},
+        ...(mode !== 'legacy' && { versionNegotiation: { mode } }),
       }
     );
 
@@ -512,8 +518,9 @@ export async function getConnection(
   // Clean up any orphaned daemons on first call
   await cleanupOrphanedDaemons();
 
-  // Try daemon connection if enabled
-  if (isDaemonEnabled()) {
+  // Try daemon connection if enabled; a daemon speaks the legacy era it was started in,
+  // so an explicit MCP_PROTOCOL other than legacy always connects directly
+  if (isDaemonEnabled() && protocolMode() === 'legacy') {
     try {
       const daemonConn = await getDaemonConnection(serverName, config, configPath);
       if (daemonConn) {
@@ -568,6 +575,11 @@ export async function getConnection(
               () => daemonConn.readResource(uri),
               (client) => readResource(client, uri)
             ),
+          op: (op, params) =>
+            viaDaemon(
+              () => daemonConn.op(op, params),
+              (client) => runOp(client, op, params)
+            ),
           async close(): Promise<void> {
             await daemonConn.close();
             await direct?.then(
@@ -609,6 +621,7 @@ export async function getConnection(
     getSkill: (uri) => getSkill(client, uri),
     readSkillFile: (skill, ref) => readSkillFile(client, skill, ref),
     readResource: (uri) => readResource(client, uri),
+    op: (op, params) => runOp(client, op, params),
     async close(): Promise<void> {
       await close();
     },

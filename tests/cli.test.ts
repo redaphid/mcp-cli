@@ -46,6 +46,21 @@ describe('parseCli', () => {
     [['skill', 'ls'], 'skill ls'],
     [['skill', 'cat', 's', 'name'], 'skill cat'],
     [['resource', 'cat', 's', 'uri://x'], 'resource cat'],
+    [['resource', 'ls', 's'], 'resource ls'],
+    [['resources', 's'], 'resource ls'],
+    [['resource', 'list', 's'], 'resource ls'],
+    [['resource', 'template', 'ls', 's'], 'resource template ls'],
+    [['resource', 'templates', 's'], 'resource template ls'],
+    [['resource', 'watch', 's', 'a://1', 'a://2'], 'resource watch'],
+    [['prompt', 'ls', 's'], 'prompt ls'],
+    [['prompts', 's'], 'prompt ls'],
+    [['prompt', 'get', 's', 'p', 'k=v'], 'prompt get'],
+    [['prompt', 'get', 's/p'], 'prompt get'],
+    [['complete', 's', 'p', 'arg'], 'complete'],
+    [['complete', 's', 'note://{x}', 'x', 'pre'], 'complete'],
+    [['log', 's'], 'log'],
+    [['log', 's', 'debug'], 'log'],
+    [['ping', 's'], 'ping'],
     [['auth', 'login', 's'], 'auth login'],
     [['auth', 'status', 's'], 'auth status'],
     [['config'], 'config'],
@@ -173,11 +188,48 @@ describe('parseCli', () => {
     expect(helpText(['inspect'])).toContain('Usage:  mcp inspect');
   });
 
+  test('primitive commands take their flags and arguments', () => {
+    expect([
+      ok(['resource', 'cat', 's', 'x://y', '-o', 'out.png']).options.output,
+      ok(['prompt', 'get', 's', 'p', '--arg', 'k=v']).options.argPairs,
+      ok(['complete', 's', 'p', 'a', '', '--arg', 'k=v']).args,
+      ok(['resource', 'ls', 's', '-q']).options.quiet,
+    ]).toEqual(['out.png', ['k=v'], ['s', 'p', 'a', ''], true]);
+  });
+
+  test('primitive commands check their argument counts', () => {
+    expect([
+      error(['resource', 'ls']).type,
+      error(['resource', 'ls', 'a', 'b']).type,
+      error(['resource', 'watch', 's']).type,
+      error(['prompt', 'get', 's']).type,
+      error(['complete', 's', 'p']).type,
+      error(['complete', 's', 'p', 'a', 'b', 'c']).type,
+      error(['log', 's', 'info', 'x']).type,
+      error(['ping']).type,
+      error(['ping', 's', '-o', 'x']).type,
+    ]).toEqual([
+      'MISSING_ARGUMENT',
+      'TOO_MANY_ARGUMENTS',
+      'MISSING_ARGUMENT',
+      'MISSING_ARGUMENT',
+      'MISSING_ARGUMENT',
+      'TOO_MANY_ARGUMENTS',
+      'TOO_MANY_ARGUMENTS',
+      'MISSING_ARGUMENT',
+      'UNKNOWN_OPTION',
+    ]);
+  });
+
+  test('resources and prompts are commands now, not an ambiguous tool call', () => {
+    expect(help(['resource'])).toContain('template ls');
+  });
+
   test('every command has usage and summary; groups are derived', () => {
     for (const command of COMMANDS) {
       expect(command.usage.startsWith(command.name.split(' ')[0])).toBe(true);
       expect(command.summary.length).toBeGreaterThan(0);
     }
-    expect(GROUPS).toEqual(['server', 'tool', 'skill', 'resource', 'auth']);
+    expect(GROUPS).toEqual(['server', 'tool', 'skill', 'resource', 'prompt', 'auth']);
   });
 });

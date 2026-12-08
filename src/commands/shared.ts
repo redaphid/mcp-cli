@@ -21,6 +21,7 @@ import {
   loadConfig,
 } from '../config.js';
 import { type CliError, ErrorCode, formatCliError } from '../errors.js';
+import type { ServerSummary } from '../primitives.js';
 
 /** Options every command receives from the parser */
 export interface CommandOptions {
@@ -32,6 +33,8 @@ export interface CommandOptions {
   showSecrets: boolean;
   /** --arg key=value pairs, in order */
   argPairs: string[];
+  /** -o/--output file */
+  output?: string;
 }
 
 export function exitWith(error: CliError): never {
@@ -93,6 +96,8 @@ export interface ServerProbe {
   instructions?: string;
   /** Set only for servers that advertise the skills extension */
   skillCount?: number;
+  /** Negotiated protocol version, serverInfo and capabilities (details only) */
+  summary?: ServerSummary;
   error?: string;
   errorCode?: ErrorCode;
 }
@@ -110,7 +115,11 @@ export async function probeServer(
     if (!options.details) return { name, tools };
     const instructions = await connection.getInstructions();
     const skillCount = await countSkills(name, connection);
-    return { name, tools, instructions, skillCount };
+    const summary = await connection.op('summary', {}).catch((error: unknown) => {
+      debug(`${name}: summary failed - ${(error as Error).message}`);
+      return undefined;
+    });
+    return { name, tools, instructions, skillCount, summary };
   } catch (error) {
     const message = describeError(error);
     debug(`${name}: connection failed - ${message}`);

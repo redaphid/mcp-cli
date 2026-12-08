@@ -3,6 +3,8 @@
  * MCP Skills extension (SEP-2640), plus unverified raw resource reads
  */
 
+import { writeFile } from 'node:fs/promises';
+
 import {
   type McpConnection,
   debug,
@@ -58,6 +60,8 @@ export interface ResourceCatOptions {
   server: string;
   uri: string;
   configPath?: string;
+  /** Write the decoded contents to this file instead of stdout */
+  output?: string;
 }
 
 /** JSON-RPC invalid params: what skills/get returns for an unknown URI */
@@ -143,7 +147,16 @@ async function withServer<T>(
     console.error((failure as Error).message);
     process.exit(ErrorCode.AUTH_ERROR);
   }
-  exitWith(onError((failure as Error).message));
+  exitWith(onError(withRpcCode(failure)));
+}
+
+/** The error message, prefixed with its JSON-RPC code when the server sent one */
+function withRpcCode(error: unknown): string {
+  const message = (error as Error).message;
+  const code = errorCode(error);
+  return typeof code === 'number' && !message.includes(String(code))
+    ? `JSON-RPC error ${code}: ${message}`
+    : message;
 }
 
 function warnInvalidEntries(serverName: string, catalog: SkillCatalog): void {
@@ -314,7 +327,31 @@ export async function resourceCatCommand(options: ResourceCatOptions): Promise<v
     (cause) => resourceReadError(serverName, uri, cause)
   );
 
+  if (options.output) {
+    const bytes = Buffer.concat(contents.map(contentBytes));
+    try {
+      await writeFile(options.output, bytes);
+    } catch (error) {
+      exitWith({
+        code: ErrorCode.CLIENT_ERROR,
+        type: 'OUTPUT_WRITE_FAILED',
+        message: `Cannot write ${options.output}`,
+        details: (error as Error).message,
+      });
+    }
+    const types = [...new Set(contents.map((c) => c.mimeType ?? 'unknown type'))].join(', ');
+    const parts = contents.length === 1 ? '' : `, ${contents.length} contents`;
+    console.error(`Wrote ${bytes.length} bytes (${types}${parts}) to ${options.output}`);
+    return;
+  }
+
   for (const content of contents) {
     writeContent(content);
   }
+}
+
+function contentBytes(content: FileContent): Buffer {
+  if (content.text !== undefined) return Buffer.from(content.text);
+  if (content.blob !== undefined) return Buffer.from(content.blob, 'base64');
+  return Buffer.alloc(0);
 }

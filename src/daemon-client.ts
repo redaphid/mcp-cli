@@ -33,6 +33,7 @@ import {
   removeSocketFile,
   writeMessage,
 } from './daemon.js';
+import { type OpName, type OpParams, type OpResults } from './primitives.js';
 import {
   type FileContent,
   type Skill,
@@ -80,6 +81,7 @@ export interface DaemonConnection {
   getSkill: (uri: string) => Promise<SkillLookup>;
   readSkillFile: (skill: Skill, ref?: string) => Promise<SkillFileContent>;
   readResource: (uri: string) => Promise<FileContent[]>;
+  op: <K extends OpName>(op: K, params: OpParams[K]) => Promise<OpResults[K]>;
   close: () => Promise<void>;
 }
 
@@ -403,6 +405,8 @@ export async function getDaemonConnection(
     readSkillFile: async (skill, ref) =>
       (await send({ type: 'readSkillFile', skill, ref })) as SkillFileContent,
     readResource: async (uri) => (await send({ type: 'readResource', uri })) as FileContent[],
+    op: async <K extends OpName>(op: K, params: OpParams[K]) =>
+      (await send({ type: 'op', op, params })) as OpResults[K],
 
     async close(): Promise<void> {
       // Just disconnect, don't tell daemon to close (let it idle timeout)
