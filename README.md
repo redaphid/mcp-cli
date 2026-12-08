@@ -133,13 +133,18 @@ other values print as JSON.
 
 ### Output
 
-| Command                     | stdout                                  |
-| --------------------------- | --------------------------------------- |
-| `ls`, `tool ls`, `grep`     | Table (or JSON / template)              |
-| `inspect`, `config`         | JSON (`config`: tables unless --format) |
-| `call`                      | The tool's text content, raw            |
-| `skill cat`, `resource cat` | Raw file content                        |
-| Errors and warnings         | Always stderr                           |
+| Command                                            | stdout                                           |
+| -------------------------------------------------- | ------------------------------------------------ |
+| `ls`, `tool ls`, `grep`                            | Table (or JSON / template)                       |
+| `inspect`, `config`                                | JSON (`config`: tables unless --format)          |
+| `call`                                             | The tool's text content, raw                     |
+| `skill cat`, `resource cat`                        | Raw file content                                 |
+| `resource ls`, `resource template ls`, `prompt ls` | Table (or JSON / template)                       |
+| `prompt get`                                       | `[role] text` per message (`--format json`: raw) |
+| `complete`                                         | One value per line                               |
+| `resource watch`, `log`                            | One line per notification until Ctrl-C           |
+| `ping`                                             | `pong from <server> in <n> ms`                   |
+| Errors and warnings                                | Always stderr                                    |
 
 ### Commands
 
@@ -308,8 +313,63 @@ stderr. A name shared by several skills fails with `AMBIGUOUS_SKILL`; use the
 URI. Listings may be partial, so a skill missing from `skills` can still be
 read by its `SKILL.md` URI.
 
-`read <server> <uri>` prints any resource as-is, without verification, on any
-server.
+`resource cat <server> <uri>` prints any resource as-is, without verification, on any
+server; `-o <file>` writes it to a file instead, blobs base64-decoded.
+
+#### Resources, Prompts, Completion, Logging and Ping
+
+Every server primitive beyond tools has a command. Each checks the capability
+the server declared before it sends anything, and says so plainly when it is
+missing (`CAPABILITY_NOT_ADVERTISED`, exit 1). Lists walk every page by the
+server's opaque `nextCursor`. A server error keeps its JSON-RPC code (exit 2).
+
+```bash
+$ mcp resource ls draw                         # resources/list (needs `resources`)
+URI                       NAME        MIME            SIZE     DESCRIPTION
+skill://draw/SKILL.md     SKILL.md    text/markdown   12.1 KB
+...
+$ mcp resource template ls draw                # resources/templates/list
+$ mcp resource cat draw skill://draw/SKILL.md
+$ mcp resource cat srv img://logo.png -o logo.png
+$ mcp resource watch draw draw://boards/x/inbox   # one line per update, Ctrl-C to stop
+
+$ mcp prompt ls srv                            # prompts/list; * marks a required argument
+NAME     ARGUMENTS      DESCRIPTION
+review   lang*, style   Review code in a language
+$ mcp prompt get srv review lang=ts            # prompts/get; arguments are strings
+[user] Review this ts code
+$ mcp prompt get srv/review --arg lang=ts --format json
+
+$ mcp complete srv review lang t               # completion/complete (needs `completions`)
+ts
+tsx
+$ mcp complete srv 'file:///{path}' path src/  # a URI template completes a variable
+$ mcp complete srv review style '' --arg lang=ts   # --arg pairs are context.arguments
+
+$ mcp log srv debug                            # logging/setLevel, then notifications/message
+$ mcp ping draw                                # one timed request
+pong from draw in 98 ms
+```
+
+`complete` treats a target containing `://` or a `{variable}` as a resource
+template (`ref/resource`) and anything else as a prompt name (`ref/prompt`).
+`resource watch` and `log` keep their own connection (never the daemon) so that
+notifications reach them; the first Ctrl-C unsubscribes and exits 0.
+
+**Protocol eras.** `mcp` connects with the `initialize` handshake (revision
+2025-11-25, the legacy era) unless `MCP_PROTOCOL` says otherwise: `auto` probes
+`server/discover` and falls back to legacy, and a revision such as `2026-07-28`
+requires it. `mcp server inspect <server>` shows the `era` and `protocolVersion`
+in use. Revision 2026-07-28 removed three methods, and the commands follow the
+negotiated revision:
+
+| Command          | Legacy (2025-11-25)                                   | Modern (2026-07-28)                                                                                                     |
+| ---------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `ping`           | `ping`                                                | `server/discover`, timed, and says so (there is no `ping`)                                                              |
+| `resource watch` | `resources/subscribe`, then `resources/unsubscribe`   | `subscriptions/listen` with `resourceSubscriptions`; warns about URIs the acknowledgement left out; cancelled on Ctrl-C |
+| `log`            | `logging/setLevel`, then each `notifications/message` | Refused: a server logs only inside a request whose `_meta` sets `io.modelcontextprotocol/logLevel`                      |
+
+A missing resource is `-32002` from a legacy server and `-32602` from a modern one.
 
 #### Complex Commands
 
@@ -537,24 +597,25 @@ Run `mcp config` to see every server's scope and source and the files searched.
 
 ### Environment Variables
 
-| Variable              | Description                                          | Default                        |
-| --------------------- | ---------------------------------------------------- | ------------------------------ |
-| `MCP_CONFIG_PATH`     | Use only this config file (like `-c`)                | (none)                         |
-| `MCP_NO_CLAUDE`       | `1` disables Claude Code config discovery            | (unset)                        |
-| `CLAUDE_CONFIG_DIR`   | Claude Code config dir (`.claude.json`, settings)    | `~/.claude`, `~`               |
-| `MCP_CLAUDE_CONFIG`   | Path of the claude.json file to read                 | `~/.claude.json`               |
-| `MCP_DEBUG`           | Enable debug output                                  | `false`                        |
-| `NO_COLOR`            | Disable colored output                               | (unset)                        |
-| `MCP_TIMEOUT`         | Request timeout (seconds)                            | `1800` (30 min)                |
-| `MCP_CONNECT_TIMEOUT` | Connect timeout (seconds), capped by `MCP_TIMEOUT`   | `30` HTTP, `MCP_TIMEOUT` stdio |
-| `MCP_CONCURRENCY`     | Servers processed in parallel (not a limit on total) | `5`                            |
-| `MCP_MAX_RETRIES`     | Retry attempts for transient errors (0 = disable)    | `3`                            |
-| `MCP_RETRY_DELAY`     | Base retry delay (milliseconds)                      | `1000`                         |
-| `MCP_STRICT_ENV`      | Error on missing `${VAR}` in a `-c` config           | `true`                         |
-| `MCP_NO_DAEMON`       | Disable connection caching (force fresh connections) | `false`                        |
-| `MCP_DAEMON_TIMEOUT`  | Idle timeout for cached connections (seconds)        | `60`                           |
-| `MCP_OAUTH_KEY_STORE` | Where the OAuth master key lives: `os` or `file`     | `os` if available              |
-| `MCP_OAUTH_DIR`       | Directory for encrypted OAuth credential files       | `~/.config/mcp/oauth`          |
+| Variable              | Description                                                                   | Default                        |
+| --------------------- | ----------------------------------------------------------------------------- | ------------------------------ |
+| `MCP_CONFIG_PATH`     | Use only this config file (like `-c`)                                         | (none)                         |
+| `MCP_NO_CLAUDE`       | `1` disables Claude Code config discovery                                     | (unset)                        |
+| `CLAUDE_CONFIG_DIR`   | Claude Code config dir (`.claude.json`, settings)                             | `~/.claude`, `~`               |
+| `MCP_CLAUDE_CONFIG`   | Path of the claude.json file to read                                          | `~/.claude.json`               |
+| `MCP_DEBUG`           | Enable debug output                                                           | `false`                        |
+| `NO_COLOR`            | Disable colored output                                                        | (unset)                        |
+| `MCP_TIMEOUT`         | Request timeout (seconds)                                                     | `1800` (30 min)                |
+| `MCP_CONNECT_TIMEOUT` | Connect timeout (seconds), capped by `MCP_TIMEOUT`                            | `30` HTTP, `MCP_TIMEOUT` stdio |
+| `MCP_CONCURRENCY`     | Servers processed in parallel (not a limit on total)                          | `5`                            |
+| `MCP_MAX_RETRIES`     | Retry attempts for transient errors (0 = disable)                             | `3`                            |
+| `MCP_RETRY_DELAY`     | Base retry delay (milliseconds)                                               | `1000`                         |
+| `MCP_STRICT_ENV`      | Error on missing `${VAR}` in a `-c` config                                    | `true`                         |
+| `MCP_NO_DAEMON`       | Disable connection caching (force fresh connections)                          | `false`                        |
+| `MCP_PROTOCOL`        | `legacy`, `auto`, or a revision (`2026-07-28`); not `legacy` skips the daemon | `legacy`                       |
+| `MCP_DAEMON_TIMEOUT`  | Idle timeout for cached connections (seconds)                                 | `60`                           |
+| `MCP_OAUTH_KEY_STORE` | Where the OAuth master key lives: `os` or `file`                              | `os` if available              |
+| `MCP_OAUTH_DIR`       | Directory for encrypted OAuth credential files                                | `~/.config/mcp/oauth`          |
 
 ## Using with AI Agents
 
