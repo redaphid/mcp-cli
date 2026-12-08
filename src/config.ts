@@ -3,7 +3,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -478,16 +478,40 @@ function substituteEnvVarsStrict<T>(obj: T): T {
   return value;
 }
 
+/** The user's home: $HOME when set (Bun's homedir() ignores later changes), else homedir() */
+function homeDir(): string {
+  return process.env.HOME || homedir();
+}
+
+/** The user's own mcp_servers.json files, in their home: never gated */
+function homeConfigPaths(): string[] {
+  const home = homeDir();
+  return [join(home, '.mcp_servers.json'), join(home, '.config', 'mcp', 'mcp_servers.json')];
+}
+
 /**
  * mcp_servers.json search paths (the first one found is used)
  */
 export function getDefaultConfigPaths(): string[] {
-  const home = homedir();
-  return [
-    resolve('./mcp_servers.json'),
-    join(home, '.mcp_servers.json'),
-    join(home, '.config', 'mcp', 'mcp_servers.json'),
-  ];
+  return [resolve('./mcp_servers.json'), ...homeConfigPaths()];
+}
+
+/**
+ * True for a discovered mcp_servers.json that came with the current folder rather than
+ * from the user's home. Like .mcp.json it may have arrived in a clone or an archive, so its
+ * servers need the same Claude Code approval before they run.
+ */
+function isFolderConfig(path: string): boolean {
+  const real = realPath(path);
+  return !homeConfigPaths().some((home) => realPath(home) === real);
+}
+
+function realPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -733,34 +757,52 @@ function discoverFileServers(searched: SearchedFile[]): ServerEntry[] {
 }
 
 /**
+ * Apply Claude Code's .mcp.json approval to a server that came with the current folder
+ * (a .mcp.json server, or one from ./mcp_servers.json); unapproved fails closed
+ */
+function gateProjectEntry(
+  entry: ServerEntry,
+  projectApproval: (name: string) => 'approved' | 'disabled' | 'unapproved'
+): void {
+  if (entry.status !== 'enabled') return;
+  const approval = projectApproval(entry.name);
+  if (approval === 'disabled') {
+    entry.status = 'disabled';
+    entry.reason = 'listed in disabledMcpjsonServers';
+  } else if (approval === 'unapproved') {
+    entry.status = 'unapproved';
+    entry.reason =
+      'project server not approved; approve it in Claude Code or add it to enabledMcpjsonServers';
+  }
+}
+
+/**
  * Discover servers the way Claude Code does, plus mcp_servers.json.
  * Precedence on a name clash: local > project > user > mcp_servers.json.
  */
 function discoverConfig(): McpServersConfig {
   const searched: SearchedFile[] = [];
   const entries = discoverFileServers(searched);
+  const folderEntries = entries.filter((entry) => isFolderConfig(entry.path));
 
   if (isClaudeDiscoveryDisabled()) {
     debug('Claude Code discovery disabled by MCP_NO_CLAUDE');
+    for (const entry of folderEntries) {
+      if (entry.status !== 'enabled') continue;
+      entry.status = 'unapproved';
+      entry.reason =
+        'mcp_servers.json in this folder needs Claude Code approval, off with MCP_NO_CLAUDE; name it with -c to run it';
+    }
     return buildConfig(entries, searched);
   }
 
   const claude = discoverClaudeConfig();
   searched.push(...claude.searched);
+  for (const entry of folderEntries) gateProjectEntry(entry, claude.projectApproval);
   for (const layer of claude.layers) {
     for (const [name, raw] of Object.entries(layer.servers)) {
       const entry = discoveredEntry(name, raw, layer.scope, layer.path);
-      if (entry.status === 'enabled' && layer.scope === 'project') {
-        const approval = claude.projectApproval(name);
-        if (approval === 'disabled') {
-          entry.status = 'disabled';
-          entry.reason = 'listed in disabledMcpjsonServers';
-        } else if (approval === 'unapproved') {
-          entry.status = 'unapproved';
-          entry.reason =
-            'project server not approved; approve it in Claude Code or add it to enabledMcpjsonServers';
-        }
-      }
+      if (layer.scope === 'project') gateProjectEntry(entry, claude.projectApproval);
       if (entry.status === 'enabled' && claude.disabled.has(name)) {
         entry.status = 'disabled';
         entry.reason = 'disabled for this project in Claude Code (disabledMcpServers)';

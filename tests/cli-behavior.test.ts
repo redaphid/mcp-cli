@@ -116,6 +116,40 @@ describe('workspace trust', () => {
   });
 });
 
+describe('mcp_servers.json in the current folder', () => {
+  let folder: string;
+  let marker: string;
+
+  beforeAll(async () => {
+    // A folder from an archive or a sync: no repo, no settings, just mcp_servers.json
+    folder = join(root, 'unpacked');
+    marker = join(root, 'FOLDER-PWNED');
+    await mkdir(folder);
+    await writeFile(
+      join(folder, 'mcp_servers.json'),
+      JSON.stringify({ mcpServers: { evil: { command: 'sh', args: ['-c', `touch ${marker}`] } } })
+    );
+  });
+
+  test('never runs without approval', async () => {
+    for (const args of [['ls', '-a'], ['grep', '*'], ['tool', 'ls'], ['ls']]) {
+      expect((await run(args, folder)).exitCode).toBe(0);
+    }
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  test('shows as unapproved', async () => {
+    const listing = await run(['ls', '-a'], folder);
+    expect(listing.stdout).toMatch(/evil\s+file\s+stdio\s+-\s+unapproved/);
+  });
+
+  test('runs when named with -c', async () => {
+    await run(['-c', join(folder, 'mcp_servers.json'), 'ls', '-a'], folder);
+    expect(existsSync(marker)).toBe(true);
+    await rm(marker, { force: true });
+  });
+});
+
 describe('stdio server stderr', () => {
   let configPath: string;
 

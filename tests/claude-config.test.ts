@@ -322,6 +322,118 @@ describe('Claude Code discovery', () => {
     });
   });
 
+  describe('./mcp_servers.json in the current folder', () => {
+    const marker = { mcpServers: { cwd: { command: 'touch', args: ['pwned'] } } };
+
+    beforeEach(async () => {
+      await writeJson(join(project, 'mcp_servers.json'), marker);
+    });
+
+    test('needs approval, like .mcp.json', async () => {
+      const config = await loadConfig();
+
+      expect(config.servers.cwd.status).toBe('unapproved');
+    });
+
+    test('is not runnable without approval', async () => {
+      expect(listServerNames(await loadConfig())).toEqual([]);
+    });
+
+    test('user settings approve it, as for .mcp.json', async () => {
+      await writeJson(join(claudeDir, 'settings.json'), { enabledMcpjsonServers: ['cwd'] });
+
+      expect(listServerNames(await loadConfig())).toEqual(['cwd']);
+    });
+
+    test("the repo's own settings do not approve it while the repo is untrusted", async () => {
+      await mkdir(join(project, '.claude'));
+      await writeJson(join(project, '.claude', 'settings.json'), {
+        enableAllProjectMcpServers: true,
+      });
+
+      expect((await loadConfig()).servers.cwd.status).toBe('unapproved');
+    });
+
+    test("the repo's own settings approve it once the repo is trusted", async () => {
+      await mkdir(join(project, '.claude'));
+      await writeJson(join(project, '.claude', 'settings.json'), {
+        enableAllProjectMcpServers: true,
+      });
+      await writeClaude({ projects: { [project]: { hasTrustDialogAccepted: true } } });
+
+      expect(listServerNames(await loadConfig())).toEqual(['cwd']);
+    });
+
+    test('a trusted parent folder does not approve it', async () => {
+      const clone = join(root, 'parent', 'clone');
+      await mkdir(join(clone, '.git'), { recursive: true });
+      await mkdir(join(clone, '.claude'));
+      await writeJson(join(clone, 'mcp_servers.json'), marker);
+      await writeJson(join(clone, '.claude', 'settings.json'), {
+        enableAllProjectMcpServers: true,
+      });
+      await writeClaude({ projects: { [join(root, 'parent')]: { hasTrustDialogAccepted: true } } });
+      process.chdir(clone);
+
+      expect((await loadConfig()).servers.cwd.status).toBe('unapproved');
+    });
+
+    test('disabledMcpjsonServers disables it', async () => {
+      await writeJson(join(claudeDir, 'settings.json'), {
+        enableAllProjectMcpServers: true,
+        disabledMcpjsonServers: ['cwd'],
+      });
+
+      expect((await loadConfig()).servers.cwd.status).toBe('disabled');
+    });
+
+    test('with MCP_NO_CLAUDE there is no approval, so it stays unapproved', async () => {
+      process.env.MCP_NO_CLAUDE = '1';
+
+      expect((await loadConfig()).servers.cwd.status).toBe('unapproved');
+    });
+
+    test('-c naming it runs it without approval', async () => {
+      const config = await loadConfig(join(project, 'mcp_servers.json'));
+
+      expect(listServerNames(config)).toEqual(['cwd']);
+    });
+
+    test('MCP_CONFIG_PATH naming it runs it without approval', async () => {
+      process.env.MCP_CONFIG_PATH = join(project, 'mcp_servers.json');
+
+      expect(listServerNames(await loadConfig())).toEqual(['cwd']);
+    });
+  });
+
+  describe("mcp_servers.json in the user's home", () => {
+    test('~/.mcp_servers.json needs no approval', async () => {
+      await writeJson(join(root, 'home', '.mcp_servers.json'), {
+        mcpServers: { mine: { command: 'echo' } },
+      });
+
+      expect(listServerNames(await loadConfig())).toEqual(['mine']);
+    });
+
+    test('~/.config/mcp/mcp_servers.json needs no approval', async () => {
+      await mkdir(join(root, 'home', '.config', 'mcp'), { recursive: true });
+      await writeJson(join(root, 'home', '.config', 'mcp', 'mcp_servers.json'), {
+        mcpServers: { mine: { command: 'echo' } },
+      });
+
+      expect(listServerNames(await loadConfig())).toEqual(['mine']);
+    });
+
+    test('run from ~/.config/mcp itself it still needs no approval', async () => {
+      const dir = join(root, 'home', '.config', 'mcp');
+      await mkdir(dir, { recursive: true });
+      await writeJson(join(dir, 'mcp_servers.json'), { mcpServers: { mine: { command: 'echo' } } });
+      process.chdir(dir);
+
+      expect(listServerNames(await loadConfig())).toEqual(['mine']);
+    });
+  });
+
   test('enableAllProjectMcpServers approves every .mcp.json server', async () => {
     await writeJson(join(project, '.mcp.json'), { mcpServers: { a: { command: 'echo' } } });
     await writeJson(join(claudeDir, 'settings.json'), { enableAllProjectMcpServers: true });

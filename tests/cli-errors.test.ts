@@ -157,44 +157,90 @@ describe('CLI Error Handling Tests', () => {
   });
 
   describe('Invalid JSON arguments (LLM mistakes)', () => {
+    // The repo's own mcp_servers.json, named explicitly: a folder's mcp_servers.json needs
+    // Claude Code approval when it is only discovered from cwd
+    const repoConfig = join(import.meta.dir, '..', 'mcp_servers.json');
+
     // Case 14: Unquoted keys
     test('errors on unquoted JSON keys: {path:x}', async () => {
-      const result = await runCli(['call', 'filesystem', 'read_file', '{path:"test"}']);
+      const result = await runCli([
+        '-c',
+        repoConfig,
+        'call',
+        'filesystem',
+        'read_file',
+        '{path:"test"}',
+      ]);
       expect(result.exitCode).toBe(1);
       expect(result.stderr).toContain('Invalid JSON');
     });
 
     // Case 15: Key=value format
     test('errors on key=value format', async () => {
-      const result = await runCli(['call', 'filesystem', 'read_file', 'path=./README.md']);
+      const result = await runCli([
+        '-c',
+        repoConfig,
+        'call',
+        'filesystem',
+        'read_file',
+        'path=./README.md',
+      ]);
       expect(result.exitCode).toBe(1);
       expect(result.stderr).toContain('Invalid JSON');
     });
 
     // LLMs often forget quotes around strings
     test('errors on unquoted string values', async () => {
-      const result = await runCli(['call', 'filesystem', 'read_file', '{"path": test}']);
+      const result = await runCli([
+        '-c',
+        repoConfig,
+        'call',
+        'filesystem',
+        'read_file',
+        '{"path": test}',
+      ]);
       expect(result.exitCode).toBe(1);
       expect(result.stderr).toContain('Invalid JSON');
     });
 
     // Trailing commas
     test('errors on trailing comma in JSON', async () => {
-      const result = await runCli(['call', 'filesystem', 'read_file', '{"path": "test",}']);
+      const result = await runCli([
+        '-c',
+        repoConfig,
+        'call',
+        'filesystem',
+        'read_file',
+        '{"path": "test",}',
+      ]);
       expect(result.exitCode).toBe(1);
       expect(result.stderr).toContain('Invalid JSON');
     });
 
     // Single quotes instead of double
     test('errors on single-quoted JSON', async () => {
-      const result = await runCli(['call', 'filesystem', 'read_file', "{'path': 'test'}"]);
+      const result = await runCli([
+        '-c',
+        repoConfig,
+        'call',
+        'filesystem',
+        'read_file',
+        "{'path': 'test'}",
+      ]);
       expect(result.exitCode).toBe(1);
       expect(result.stderr).toContain('Invalid JSON');
     });
 
     // Just the value without braces - JSON.parse accepts bare strings
     test('bare value parses as string', async () => {
-      const result = await runCli(['call', 'filesystem', 'read_file', '"./README.md"']);
+      const result = await runCli([
+        '-c',
+        repoConfig,
+        'call',
+        'filesystem',
+        'read_file',
+        '"./README.md"',
+      ]);
       // JSON.parse("\"./README.md\"") = "./README.md" which is a string, not an object
       // Tool will fail validation but CLI parses it
       expect(result.stderr).not.toContain('AMBIGUOUS_COMMAND');
@@ -202,13 +248,28 @@ describe('CLI Error Handling Tests', () => {
 
     // Completely wrong format
     test('errors on plain text argument', async () => {
-      const result = await runCli(['call', 'filesystem', 'read_file', 'just plain text']);
+      const result = await runCli([
+        '-c',
+        repoConfig,
+        'call',
+        'filesystem',
+        'read_file',
+        'just plain text',
+      ]);
       expect(result.exitCode).toBe(1);
       expect(result.stderr).toContain('Invalid JSON');
     });
 
     test('errors on --arg without key=value', async () => {
-      const result = await runCli(['call', 'filesystem', 'read_file', '--arg', 'nokey']);
+      const result = await runCli([
+        '-c',
+        repoConfig,
+        'call',
+        'filesystem',
+        'read_file',
+        '--arg',
+        'nokey',
+      ]);
       expect(result.exitCode).toBe(1);
       expect(result.stderr).toContain('INVALID_ARGUMENT');
     });

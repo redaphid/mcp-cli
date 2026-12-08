@@ -41,7 +41,9 @@ github     local   stdio       41      ok
 docs       project http        3       auth required
 ```
 
-Otherwise, create `mcp_servers.json` (see [Configuration](#configuration)).
+Otherwise, create `~/.config/mcp/mcp_servers.json` (see [Configuration](#configuration)).
+An `mcp_servers.json` in the current folder runs only once approved, like `.mcp.json`, or
+when you name it with `-c`.
 
 ### 3. Discover tools
 
@@ -475,6 +477,15 @@ Otherwise `mcp` merges these sources. On a name clash the first wins, mirroring 
   dir) is keyed on the folder itself, so it borrows no trust. Known limit, as in git: after
   `rm -rf` of a worktree (without `git worktree remove`), a folder recreated at that exact
   path counts as the worktree until `git worktree prune`.
+- `./mcp_servers.json` (in the current folder) is gated exactly like `.mcp.json`: its
+  servers run only when approved by the same settings, under the same trust rule, and
+  `disabledMcpjsonServers` disables them. Otherwise they show as `unapproved`. A folder can
+  arrive in a clone, an archive or a sync, so its config must not start commands or send
+  `${VAR}` headers on its own. This includes this repository's own committed
+  `mcp_servers.json`: in a fresh clone, approve it or run `mcp -c mcp_servers.json ...`. With
+  `MCP_NO_CLAUDE=1` there is no approval, so it stays `unapproved`. `~/.mcp_servers.json`,
+  `~/.config/mcp/mcp_servers.json` and a file named with `-c`/`MCP_CONFIG_PATH` are your own
+  choice and are never gated.
 - An entry that cannot run (`unapproved`, `skipped`) never hides a working lower-scope
   server of the same name; `mcp ls -a` and `mcp config` show it as shadowed.
 - Local scope uses the `~/.claude.json` project entry for the current directory, else the
