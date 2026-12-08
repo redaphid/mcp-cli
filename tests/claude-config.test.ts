@@ -561,6 +561,23 @@ describe('Claude Code discovery', () => {
     expect(() => getServerConfig(config, 'broken')).toThrow('SERVER_SKIPPED');
   });
 
+  test('a discovered server name with a path separator is skipped', async () => {
+    await writeClaude({
+      mcpServers: { '../escape': { command: 'echo' }, ok: { command: 'echo' } },
+    });
+
+    const config = await loadConfig();
+    expect(config.servers['../escape'].status).toBe('skipped');
+  });
+
+  test('a skipped bad name does not hide the good ones', async () => {
+    await writeClaude({
+      mcpServers: { '../escape': { command: 'echo' }, ok: { command: 'echo' } },
+    });
+
+    expect(listServerNames(await loadConfig())).toEqual(['ok']);
+  });
+
   test('SSE servers are skipped in favour of streamable HTTP', async () => {
     await writeClaude({ mcpServers: { old: { type: 'sse', url: 'https://x/sse' } } });
 

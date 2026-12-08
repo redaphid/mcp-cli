@@ -486,6 +486,8 @@ Otherwise `mcp` merges these sources. On a name clash the first wins, mirroring 
   `MCP_NO_CLAUDE=1` there is no approval, so it stays `unapproved`. `~/.mcp_servers.json`,
   `~/.config/mcp/mcp_servers.json` and a file named with `-c`/`MCP_CONFIG_PATH` are your own
   choice and are never gated.
+- A server name may not contain `/`, `\` or control characters (names become daemon socket
+  file names); a discovered one is `skipped`, and `-c` refuses the file.
 - An entry that cannot run (`unapproved`, `skipped`) never hides a working lower-scope
   server of the same name; `mcp ls -a` and `mcp config` show it as shadowed.
 - Local scope uses the `~/.claude.json` project entry for the current directory, else the

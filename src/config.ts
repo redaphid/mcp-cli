@@ -583,6 +583,19 @@ export function normalizeServerEntry(raw: unknown): { config: ServerConfig } | {
   return { config };
 }
 
+/**
+ * Why a server name cannot be used, or undefined. Names become daemon socket and PID file
+ * names (`getSocketPath`), so a path separator would leave the socket dir.
+ */
+function serverNameProblem(name: string): string | undefined {
+  if (name === '') return 'the name is empty';
+  // oxlint-disable-next-line no-control-regex -- control characters are what is refused
+  if (/[/\\\u0000-\u001f]/.test(name)) {
+    return 'a server name may not contain "/", "\\" or control characters';
+  }
+  return undefined;
+}
+
 /** Normalize and expand one discovered entry; problems mark only this server */
 function discoveredEntry(
   name: string,
@@ -590,6 +603,8 @@ function discoveredEntry(
   scope: ServerScope,
   path: string
 ): ServerEntry {
+  const badName = serverNameProblem(name);
+  if (badName) return { name, scope, path, status: 'skipped', reason: badName };
   const normalized = normalizeServerEntry(raw);
   if ('reason' in normalized) {
     return { name, scope, path, status: 'skipped', reason: normalized.reason };
@@ -668,6 +683,15 @@ async function loadExplicitConfig(configPath: string): Promise<McpServersConfig>
   }
 
   for (const [serverName, serverConfig] of Object.entries(parsed.mcpServers)) {
+    const badName = serverNameProblem(serverName);
+    if (badName) {
+      throw invalidServerError(
+        serverName,
+        'Invalid server name "%s"',
+        badName,
+        'Rename the server to letters, digits, "-", "_" or "."'
+      );
+    }
     if (!isRecord(serverConfig)) {
       throw invalidServerError(
         serverName,

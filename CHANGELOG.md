@@ -12,6 +12,7 @@
 
 ### Changed
 
+- **Server names may not contain `/`, `\` or control characters** - Names become daemon socket and PID file names, so such a name could leave the socket directory. A file named with `-c` is refused; a discovered server with such a name is `skipped`
 - **`./mcp_servers.json` needs approval** - An `mcp_servers.json` found in the current folder is gated like `.mcp.json`: it runs only when Claude Code's settings approve it (`enableAllProjectMcpServers`, `enabledMcpjsonServers`, under the same repository trust rule), and shows as `unapproved` otherwise, so an unpacked or cloned folder cannot start commands or send `${VAR}` headers by itself. This repository's own committed `mcp_servers.json` now needs approval in a fresh clone, or `-c mcp_servers.json`. `~/.mcp_servers.json`, `~/.config/mcp/mcp_servers.json` and files named with `-c`/`MCP_CONFIG_PATH` are not gated
 - **Stdio server stderr is shown only with `-d`** - It no longer floods `ls` and `grep`; it is still included in connection errors
 - **Stdio daemons are per working directory** - A daemon runs its server in the directory `mcp` was run from, so relative args (`server-filesystem .`) no longer leak between directories
