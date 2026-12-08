@@ -5,6 +5,7 @@
  */
 
 import { existsSync } from 'node:fs';
+import { devNull } from 'node:os';
 import { join, resolve as resolvePath } from 'node:path';
 
 import {
@@ -208,8 +209,12 @@ async function spawnDaemon(
   debug(`[daemon-client] Spawning daemon for ${serverName}`);
 
   // From source, run daemon.ts; a compiled binary has no daemon.ts on disk, so it re-executes itself
+  // (built with Bun's .env and bunfig.toml autoload off). The daemon starts in the current folder,
+  // which may be untrusted, so from source it must not load that folder's .env or bunfig.toml either
   const daemonScript = join(import.meta.dir, 'daemon.ts');
-  const entry = existsSync(daemonScript) ? ['run', daemonScript] : [];
+  const entry = existsSync(daemonScript)
+    ? ['--no-env-file', `--config=${devNull}`, 'run', daemonScript]
+    : [];
 
   // Config carries resolved secrets and the master key comes from the OS store (which may
   // prompt): load it here, once per CLI process, and send both via stdin, never argv (ps)

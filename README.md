@@ -19,12 +19,38 @@ A docker-style, Bun-based CLI for [MCP (Model Context Protocol)](https://modelco
 
 ### 1. Installation
 
+Build the single binary from source (requires [Bun](https://bun.sh/)) and put it on your `PATH`:
+
 ```bash
-# requires bun
+git clone https://github.com/redaphid/mcp-cli && cd mcp-cli
+bun install
+bun run build                # writes dist/mcp
+cp dist/mcp ~/.local/bin/mcp
+```
+
+This is the recommended install. `mcp` runs in folders you have not trusted (a fresh clone,
+an unpacked archive), and Bun normally reads a `.env` and a `bunfig.toml` from the current
+folder before any of our code runs: a `.env` could point `mcp` at the folder's own servers,
+and a `bunfig.toml` `preload` runs the folder's code. `bun run build` turns both off in the
+binary (`--no-compile-autoload-dotenv --no-compile-autoload-bunfig`). The tests build it
+and check, in an untrusted folder, that a `.env` setting `MCP_CONFIG_PATH` or
+`CLAUDE_CONFIG_DIR` starts none of the folder's servers, and that a `bunfig.toml` preload
+runs neither in `mcp` nor in the daemons it starts.
+
+You can also install the script with Bun, which installs `mcp` (and `mcp-cli` as an alias):
+
+```bash
 bun install -g https://github.com/redaphid/mcp-cli
 ```
 
-This installs `mcp` (and `mcp-cli` as an alias).
+> **Warning:** this runs `src/index.ts` with your Bun. Its `#!` line
+> (`#!/usr/bin/env -S bun --no-env-file --config=/dev/null`) keeps Bun from reading the
+> current folder's `.env` and `bunfig.toml`; the tests run the script through that line on
+> Linux and check the same four cases as for the binary. It is not
+> checked on macOS (whose `env` supports `-S`) or on Windows (where Bun starts the script
+> through its own shim and may not pass these flags). Any other way of starting it, such as
+> `bun src/index.ts`, `bun run dev` or `bunx`, does not pass the flags: in a folder you do not
+> trust, a `bunfig.toml` `preload` would run that folder's code. Use the binary there.
 
 ### 2. Find your servers
 
@@ -486,6 +512,10 @@ Otherwise `mcp` merges these sources. On a name clash the first wins, mirroring 
   `MCP_NO_CLAUDE=1` there is no approval, so it stays `unapproved`. `~/.mcp_servers.json`,
   `~/.config/mcp/mcp_servers.json` and a file named with `-c`/`MCP_CONFIG_PATH` are your own
   choice and are never gated.
+- The variables that choose config (`MCP_CONFIG_PATH`, `MCP_CLAUDE_CONFIG`,
+  `CLAUDE_CONFIG_DIR`) are read from your environment only: the binary and the installed
+  script do not load the current folder's `.env` (see [Installation](#1-installation) for
+  the ways of starting `mcp` that do).
 - A server name may not contain `/`, `\` or control characters (names become daemon socket
   file names); a discovered one is `skipped`, and `-c` refuses the file.
 - An entry that cannot run (`unapproved`, `skipped`) never hides a working lower-scope
