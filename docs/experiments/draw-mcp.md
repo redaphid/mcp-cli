@@ -6,16 +6,18 @@ Board picture of these results: board `mcp-cli`, frame `cli-lab`.
 Two routes to the same server:
 
 - **direct**: `https://draw.hypnodroid.com/mcp` (Streamable HTTP, Cloudflare Access OAuth).
-- **soul**: local metamcp `http://localhost:12008/metamcp/soul/mcp` (no auth; Draw's tools appear as `draw__*` next to 250+ other tools).
+- **soul**: a local metamcp aggregator (no auth; Draw's tools appear as `draw__*` next to 250+ other tools).
 
 Config used (`-c cfg.json`):
 
 ```json
 {"mcpServers":{"draw":{"url":"https://draw.hypnodroid.com/mcp"},
-               "soul":{"url":"http://localhost:12008/metamcp/soul/mcp"}}}
+               "soul":{"url":"http://localhost:<port>/metamcp/<namespace>/mcp"}}}
 ```
 
-The branch `feat/claude-config-docker-cli` did not exist on `origin` and no PR was open, so only `main` was tested. The docker-style surface (`ls`, `tool ls`, `inspect`) is untested.
+Only `main` was tested, so the command names are the old ones (`info`, `read`, `skills`). The docker-style surface from #2 (`ls`, `tool ls`, `inspect`) was not part of this run.
+
+**Protocol era.** Draw answered the legacy `initialize` handshake and `ping`, so this run is against the 2025-11-25 revision. Revision 2026-07-28 removes `initialize`, `ping`, `logging/setLevel` and `resources/subscribe` (see [`docs/mcp/overview.md`](../mcp/overview.md), "Changelog vs 2025-11-25"). Asks below say which revision they belong to.
 
 ## Results
 
@@ -47,8 +49,8 @@ The branch `feat/claude-config-docker-cli` did not exist on `origin` and no PR w
 ## Top bugs, ranked
 
 1. **`isError` results exit 0 and go to stdout.** `formatToolResult` (`src/output.ts:236`) never reads `isError`, and `callCommand` (`src/commands/call.ts`) always `console.log`s. Repro: `mcp-cli -c cfg.json call draw open '{"boardName":"mcp-cli"}'` prints `open refused: draw yourself first...` and exits 0. A raw SDK call shows `"isError": true`. Fix: when `result.isError`, write the text to stderr and exit `ErrorCode.SERVER_ERROR` (or a new TOOL_ERROR code). Draw returns all its refusals this way, so every scripted Draw call is affected.
-2. **Non-text content is dropped silently.** `formatToolResult` keeps only `type === 'text'` when any text exists. Repro: `call draw read '{"board":"mcp-cli","area":{"frame":"cli-lab"},"as":"image"}'` returns an 82 KB PNG that never appears. `structuredContent`, `resource`, `resource_link` and `audio` blocks are lost the same way. Ask: print a stderr note per dropped block (`[image/png 82 KB omitted; use --json or --save-dir]`), add `--json` for the raw result, and add a way to write binary blocks to files.
-3. **Unknown-tool detection is case-sensitive.** `call.ts` checks `errMsg.includes('unknown tool')`, but metamcp says `Unknown tool: draw__nope`. One-line fix: compare against `errMsg.toLowerCase()`. The fallback also calls `listTools()` after the failure, which doubles the wait on a slow server (22 s through soul).
+2. **Non-text content is dropped silently.** `formatToolResult` keeps only `type === 'text'` when any text exists. Repro: `call draw read '{"board":"mcp-cli","area":{"frame":"cli-lab"},"as":"image"}'` returns an 82 KB PNG that never appears. `resource`, `resource_link` and `audio` blocks are lost the same way, and so is the result's `structuredContent` field (a field of the result, not a content block). Ask: print a stderr note per dropped block (`[image/png 82 KB omitted; use --json or --save-dir]`), add `--json` for the raw result, and add a way to write binary blocks to files.
+3. **Unknown-tool detection matches a message string.** `call.ts` checks `errMsg.includes('unknown tool')`, but metamcp says `Unknown tool: draw__nope`, so the check misses. Fix: key on the JSON-RPC error code. An unknown tool is a protocol error, `-32602` Invalid params, in both revisions ([`docs/mcp/server-primitives.md`](../mcp/server-primitives.md), `CallToolResult`; [`docs/mcp/overview.md`](../mcp/overview.md), "Error codes"), not a message to match. The fallback also calls `listTools()` after the failure, which doubles the wait on a slow server (22 s through soul).
 4. **Session semantics differ by mode.** Without the daemon each invocation is a fresh MCP session; with it, server-side session state (Draw's open board) persists across calls until the daemon idles out. Neither is documented. Ask: document it, and consider `--session <name>` or `--fresh` so a user can choose on purpose.
 5. **The daemon does not cache `tools/list`.** Every `info`/`ls` round-trips to the server, even though Draw and metamcp advertise `tools.listChanged`. Metamcp's list costs about 12 s each time. Ask: cache the list in the daemon and invalidate it on `notifications/tools/list_changed`.
 6. **`auth status` exits 0 when not authenticated.** Scripts cannot branch on the result. Ask: exit non-zero (AUTH_ERROR) when unauthenticated.
@@ -87,9 +89,9 @@ The branch `feat/claude-config-docker-cli` did not exist on `origin` and no PR w
 - Resources: 34. These are `skill://draw/*` (17 files), `skill://draw-lanes|draw-status|listen|zooming-infographic|diagram-principles/SKILL.md`, `skill://gif/*` scripts, and `ui://draw/board.html` (`text/html;profile=mcp-app`, an MCP App).
 - Resource templates: 2. `skill://library/{name}/{+path}` (library skills, readable, e.g. `agent-card`) and `draw://boards/{board}/inbox` (returns `{"sends":[...]}`). **Reading the inbox acks Sends**, so a resource read has a side effect.
 - Prompts: 7, none with arguments: `draw`, `draw-lanes`, `draw-status`, `listen`, `zooming-infographic`, `diagram-principles`, `gif`.
-- Through metamcp the same server shows `resources:{}`, `prompts:{}`, `tools:{listChanged}`, no skills extension, 47 resources and 15 prompts (merged with the vault server). Resource reads fail there.
+- Through metamcp the same server shows `resources:{}`, `prompts:{}`, `tools:{listChanged}`, no skills extension, 47 resources and 15 prompts (merged with another server's). Resource reads fail there.
 
-## Latency (median of 3, ms; `scratchpad/lat.sh`)
+## Latency (median of 3, ms)
 
 | Route | cold `info` | warm `info` (daemon) | cold `call` | warm `call` (daemon) |
 |---|---|---|---|---|
@@ -97,18 +99,18 @@ The branch `feat/claude-config-docker-cli` did not exist on `origin` and no PR w
 | soul (metamcp) | 12618 | 13007 | 12310 | 285 |
 
 - Direct connect (Cloudflare Access + OAuth): about 1.9 s in a raw SDK probe. Draw `ping`: 100 ms.
-- Soul: a raw SDK connect takes 62 ms, but the first request on a session and every `tools/list` take about 12 s inside metamcp (the same for a `hue` tool). The CLI adds almost nothing: only 0.25 s of CPU.
+- Soul: a raw SDK connect takes 62 ms, but the first request on a session and every `tools/list` take about 12 s inside metamcp (the same for tools of other servers). The CLI adds almost nothing: only 0.25 s of CPU.
 
 ## Asks for the resource/prompt lane
 
 1. `resource ls <server>`: list `resources/list` (uri, name, mimeType, size), paginated (follow `nextCursor`). Draw has 34; metamcp has 47.
 2. `resource templates <server>`: list `resources/templates/list`. Draw has 2.
 3. `resource read <server> <uri>`: the existing `read`, plus `-o/--output <file>` for blob contents, and a stderr warning when a server documents reads with side effects (Draw's inbox acks).
-4. `resource subscribe <server> <uri>`: Draw advertises `subscribe`. Stream `notifications/resources/updated` until Ctrl-C (useful for the inbox). This needs the daemon or a long-lived process.
+4. `resource subscribe <server> <uri>` (2025-11-25 only): Draw advertises `subscribe`. Stream `notifications/resources/updated` until Ctrl-C (useful for the inbox). This needs the daemon or a long-lived process. On 2026-07-28 servers `resources/subscribe` is gone; the same command opens a `subscriptions/listen` request instead ([`docs/mcp/server-primitives.md`](../mcp/server-primitives.md), Resources).
 5. `prompt ls <server>` and `prompt get <server> <name> [json-args]`: Draw has 7 argument-less prompts. Print the messages as text, with `--json` for raw.
 6. `complete <server> (--prompt <name> | --resource <template>) <arg> <prefix>`: gate it on the `completions` capability and fail clearly when it is absent (Draw: absent, `Method not found`).
-7. `log <server> --level <lvl>`: gate it on `logging`. Draw does not advertise it. Say so rather than sending the request.
-8. `ping <server>`: works on both (Draw 100 ms, soul 10 ms). Print the round-trip time.
+7. Log level (both revisions, sent differently): gate it on the `logging` capability. Draw does not advertise it, so say so rather than sending anything. On 2025-11-25 servers send `logging/setLevel`; on 2026-07-28 servers there is no `setLevel`, the level rides on each request as `_meta["io.modelcontextprotocol/logLevel"]`, so it is a `--log-level` flag on any command rather than a `log` verb ([`docs/mcp/server-primitives.md`](../mcp/server-primitives.md), "Logging (deprecated)"; [`docs/mcp/cli-gap-analysis.md`](../mcp/cli-gap-analysis.md)).
+8. `ping <server>` (2025-11-25 only): works on both routes (Draw 100 ms, soul 10 ms). Print the round-trip time. 2026-07-28 removes `ping`; there, time a `server/discover` instead, as [`docs/mcp/cli-gap-analysis.md`](../mcp/cli-gap-analysis.md) proposes.
 9. `info <server>` should print the advertised capabilities and counts (tools/resources/templates/prompts), including `experimental` keys such as `claude/channel`.
 10. In `call`: honour `isError` (bug 1), render non-text blocks (bug 2), and offer `--json` so the raw `CallToolResult` (including `structuredContent` and `_meta`) is available.
 11. Help text should list the new verbs. Today `mcp-cli resources draw` fails as "Ambiguous command ... did you mean to call a tool".
