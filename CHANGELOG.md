@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Claude Code's MCP servers, with no config** - Without `-c`, `mcp` reads the servers Claude Code sees from the current directory: user scope (`~/.claude.json` `mcpServers`), local scope (`projects[<cwd or nearest ancestor>]`) and project scope (`.mcp.json` from cwd up to the git root), plus the first `mcp_servers.json` on the old search path. On a name clash local beats project beats user beats `mcp_servers.json`. `.mcp.json` servers start only when Claude Code has approved them; `disabledMcpServers` and `disabledMcpjsonServers` are honoured. `CLAUDE_CONFIG_DIR`, `MCP_CLAUDE_CONFIG` and `MCP_NO_CLAUDE=1` control discovery
+- **`${VAR:-default}`** expands in every config source. In discovered config a missing variable, an SSE (`"type": "sse"`) entry or a malformed entry skips only that server; a missing or malformed `~/.claude.json` is ignored
+- **`mcp config`** - Each server's scope, status and source file, shadowed servers, and every file searched
+- **`--format json` and templates** (`'{{.name}}'`) on `ls`, `tool ls`, `grep`, `inspect` and `config`; `-q` for names; `ls -a` shows disabled, unapproved and skipped servers
+- **`mcp call --arg key=value`** - Repeatable tool arguments; values that parse as JSON are JSON
+
+### Changed
+
+- **Docker-style command surface; the binary is now `mcp`** (`mcp-cli` stays as an alias). `mcp ls` (`server ls`) prints NAME, SCOPE, TRANSPORT, TOOLS, STATUS; `mcp tool ls [server...]` (`tools`) prints SERVER, TOOL, DESCRIPTION; `mcp inspect <server>|<server>/<tool>` (`server inspect`, `tool inspect`) prints JSON, with header and env values redacted unless `--show-secrets`; `call` gains the alias `run`, `grep` the alias `search`. Every command takes `--help`, and unknown commands suggest the closest one
+- **Renamed commands** - `info` → `inspect`, `skills [server]` → `skill ls [server]`, `skill <server> ...` → `skill cat <server> ...`, `read` → `resource cat`. Plain `mcp` prints help instead of listing every server
+- **`-d` means `--debug`** - `-d/--with-descriptions` is gone; `tool ls` always shows descriptions
+- **OAuth credentials and daemons are keyed by each server's source file** (`~/.claude.json`, a `.mcp.json`, or an `mcp_servers.json`), so a server found through Claude Code needs its own `mcp auth login`
+
 ## [0.6.0] - 2026-12-02
 
 ### Added
