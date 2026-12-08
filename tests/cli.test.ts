@@ -137,6 +137,27 @@ describe('parseCli', () => {
     expect(error(['tool', 'lst']).suggestion).toContain("'mcp tool ls'");
   });
 
+  test('typos of familiar words reach the right command', () => {
+    expect(error(['infoo']).suggestion).toBe("Did you mean 'mcp inspect'?");
+    const withServer = error(['infoo', 'context7']);
+    expect(withServer.type).toBe('UNKNOWN_SUBCOMMAND');
+    expect(withServer.suggestion).toBe("Did you mean 'mcp inspect'?");
+    expect(error(['lsit']).suggestion).toBe("Did you mean 'mcp ls'?");
+  });
+
+  test('bundled short flags', () => {
+    expect(ok(['ls', '-aq']).options).toMatchObject({ all: true, quiet: true });
+    expect(ok(['-dq', 'tool', 'ls']).flags).toMatchObject({ debug: true, quiet: true });
+    // -c takes a value, so it cannot be bundled
+    expect(error(['ls', '-ac']).type).toBe('UNKNOWN_OPTION');
+    expect(error(['ls', '-ax']).type).toBe('UNKNOWN_OPTION');
+  });
+
+  test('-v prints the version instead of running the command', () => {
+    expect(ok(['ls', '-v']).command.name).toBe('version');
+    expect(ok(['call', 'a', 'b', '--version']).command.name).toBe('version');
+  });
+
   test('a bare tool reference is ambiguous, not unknown', () => {
     expect(error(['srv/tool']).type).toBe('AMBIGUOUS_COMMAND');
     expect(error(['someserver', 'sometool']).type).toBe('AMBIGUOUS_COMMAND');

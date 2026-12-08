@@ -73,6 +73,16 @@ export async function serverLsCommand(options: CommandOptions): Promise<void> {
   );
   const byName = new Map(probes.map((probe) => [probe.name, probe]));
   const rows = entries.map((entry) => serverRow(entry, byName.get(entry.name)));
+  if (options.all) {
+    // A higher-scope entry that cannot run does not hide a working one; show it too
+    for (const entry of config.shadowed) {
+      if (entry.status !== 'unapproved' && entry.status !== 'skipped') continue;
+      const row = serverRow(entry);
+      row.status = `${entry.status}, shadowed by ${config.servers[entry.name].scope}`;
+      rows.push(row);
+    }
+    rows.sort((a, b) => a.name.localeCompare(b.name));
+  }
 
   console.log(formatRows(rows, COLUMNS, options));
 

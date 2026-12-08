@@ -447,6 +447,23 @@ export type ParseResult =
   | { kind: 'help'; text: string }
   | { kind: 'error'; error: CliError };
 
+/**
+ * Split bundled short flags (`-aq` → `-a -q`) when every letter is a known flag that
+ * takes no value; anything else is left for the parser to judge. Stops at `--`.
+ */
+export function expandShortFlags(argv: string[]): string[] {
+  const end = argv.indexOf('--');
+  return argv.flatMap((arg, i) => {
+    if ((end !== -1 && i > end) || !/^-[a-zA-Z]{2,}$/.test(arg)) return [arg];
+    const flags = Array.from(arg.slice(1), (letter) => `-${letter}`);
+    const bundled = flags.every((flag) => {
+      const key = FLAG_BY_NAME.get(flag);
+      return key !== undefined && !FLAGS[key].value;
+    });
+    return bundled ? flags : [arg];
+  });
+}
+
 function emptyFlags(): ParsedFlags {
   return {
     debug: false,
@@ -464,7 +481,8 @@ function emptyFlags(): ParsedFlags {
  * Parse argv (without `bun`/script) into a command invocation, help text, or an error.
  * Flags may appear anywhere; `--` ends flag parsing; a lone `-` is a positional (stdin).
  */
-export function parseCli(argv: string[]): ParseResult {
+export function parseCli(input: string[]): ParseResult {
+  const argv = expandShortFlags(input);
   const flags = emptyFlags();
   const seen: Array<{ key: FlagKey; raw: string }> = [];
   const positionals: string[] = [];
@@ -512,10 +530,12 @@ export function parseCli(argv: string[]): ParseResult {
 
   const match = matchCommand(positionals);
 
+  // -v/--version prints the version wherever it appears (like docker), never runs a command
+  if (flags.version && !flags.help) {
+    return run(COMMANDS.find((c) => c.name === 'version') as CommandSpec, [], flags);
+  }
+
   if (!match) {
-    if (flags.version && positionals.length === 0) {
-      return run(COMMANDS.find((c) => c.name === 'version') as CommandSpec, [], flags);
-    }
     if (positionals.length === 0) return { kind: 'help', text: mainHelp() };
 
     const [first, second] = positionals;

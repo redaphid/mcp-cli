@@ -71,6 +71,22 @@ export function transportOf(server: ServerConfig | undefined): string {
   return isHttpServer(server) ? 'http' : 'stdio';
 }
 
+/**
+ * An error message with the HTTP status when the SDK left it out
+ * (`Error POSTing to endpoint:` with an empty body)
+ */
+export function describeError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const found = [error, (error as { cause?: unknown })?.cause].find(
+    (e) => typeof (e as { data?: { status?: unknown } })?.data?.status === 'number'
+  ) as { data: { status: number; statusText?: string } } | undefined;
+  if (!found) return message;
+  const { status, statusText } = found.data;
+  if (message.includes(String(status))) return message;
+  const trimmed = message.replace(/[\s:]+$/, '');
+  return `${trimmed} (HTTP ${status}${statusText ? ` ${statusText}` : ''})`;
+}
+
 export interface ServerProbe {
   name: string;
   tools: ToolInfo[];
@@ -96,7 +112,7 @@ export async function probeServer(
     const skillCount = await countSkills(name, connection);
     return { name, tools, instructions, skillCount };
   } catch (error) {
-    const message = (error as Error).message;
+    const message = describeError(error);
     debug(`${name}: connection failed - ${message}`);
     return { name, tools: [], error: message, errorCode: (error as { code?: ErrorCode }).code };
   } finally {
@@ -134,19 +150,4 @@ export function warnFailedProbes(probes: ServerProbe[]): void {
       console.error(`  Run 'mcp auth login ${probe.name}' to authenticate`);
     }
   }
-}
-
-const SECRET = '<redacted>';
-
-function hide(values: Record<string, string>): Record<string, string> {
-  return Object.fromEntries(Object.keys(values).map((key) => [key, SECRET]));
-}
-
-/** A server config with header and env values hidden, for display */
-export function redactConfig(server: ServerConfig, showSecrets: boolean): ServerConfig {
-  if (showSecrets) return server;
-  if (isHttpServer(server)) {
-    return server.headers ? { ...server, headers: hide(server.headers) } : server;
-  }
-  return server.env ? { ...server, env: hide(server.env) } : server;
 }

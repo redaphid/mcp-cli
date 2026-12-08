@@ -96,7 +96,8 @@ export function configMissingFieldError(path: string): CliError {
 // Server Errors
 // ============================================================================
 
-export function serverNotFoundError(serverName: string, available: string[]): CliError {
+export function serverNotFoundError(serverName: string, servers: string[]): CliError {
+  const available = servers.toSorted();
   const availableList = available.length > 0 ? available.join(', ') : '(none)';
   return {
     code: ErrorCode.CLIENT_ERROR,
@@ -409,18 +410,27 @@ export function editDistance(a: string, b: string): number {
   return row[b.length];
 }
 
-/** The closest valid command for a typo or a familiar alias, if any is close */
+/**
+ * The closest valid command for a typo or a familiar word: exact aliases first
+ * (`info` → `inspect`), then the nearest command or alias by edit distance
+ * (`inspct` → `inspect`, `infoo` → `info` → `inspect`)
+ */
 export function suggestCommand(input: string, valid: string[]): string | undefined {
   const word = input.toLowerCase();
-  const alias = COMMAND_ALIASES[word];
-  if (alias && valid.includes(alias.split(' ')[0])) return alias;
+  const targets = new Map<string, string>(valid.map((command) => [command, command]));
+  for (const [alias, target] of Object.entries(COMMAND_ALIASES)) {
+    if (valid.includes(target.split(' ')[0]) && !targets.has(alias)) targets.set(alias, target);
+  }
+
+  const exact = targets.get(word);
+  if (exact && exact !== word) return exact;
 
   let best: string | undefined;
   let bestDistance = Infinity;
-  for (const candidate of valid) {
+  for (const [candidate, target] of targets) {
     const distance = editDistance(word, candidate);
     if (distance < bestDistance) {
-      best = candidate;
+      best = target;
       bestDistance = distance;
     }
   }

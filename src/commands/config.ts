@@ -31,7 +31,7 @@ export async function configCommand(options: CommandOptions): Promise<void> {
   const rows = [
     ...winners.map((entry) => sourceRow(entry)),
     ...config.shadowed.map((entry) =>
-      sourceRow(entry, `shadowed by ${config.servers[entry.name].scope}`)
+      sourceRow(entry, `${entry.status}, shadowed by ${config.servers[entry.name].scope}`)
     ),
   ].toSorted((a, b) => a.name.localeCompare(b.name));
 
@@ -54,7 +54,14 @@ export async function configCommand(options: CommandOptions): Promise<void> {
       { header: 'ROLE', value: (file) => file.role },
       {
         header: 'FOUND',
-        value: (file) => (file.error ? `error: ${file.error}` : file.found ? 'yes' : 'no'),
+        value: (file) =>
+          file.error
+            ? `error: ${file.error}`
+            : file.found
+              ? file.note
+                ? `yes (${file.note})`
+                : 'yes'
+              : 'no',
       },
       { header: 'FILE', value: (file) => file.path },
     ])

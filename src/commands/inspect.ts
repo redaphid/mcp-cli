@@ -12,6 +12,7 @@ import {
   toolNotFoundError,
 } from '../errors.js';
 import { formatObject } from '../output.js';
+import { redactConfig } from '../redact.js';
 import {
   type CommandOptions,
   connect,
@@ -20,7 +21,6 @@ import {
   loadConfigOrExit,
   probeServer,
   probeStatus,
-  redactConfig,
   transportOf,
 } from './shared.js';
 

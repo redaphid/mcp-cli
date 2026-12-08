@@ -150,7 +150,9 @@ mcp inspect github search_repos       # same
 mcp inspect github --format '{{.source}}'
 ```
 
-Header and env values print as `<redacted>` unless you pass `--show-secrets`.
+Header and env values, URL credentials and query values, and the values of secret-looking
+args (`--token`, `--api-key`, `--password`, `*secret*`, ...) print redacted unless you pass
+`--show-secrets`.
 `mcp server inspect` and `mcp tool inspect` are the same command restricted to one kind of target.
 
 #### Call a tool
@@ -457,17 +459,27 @@ Otherwise `mcp` merges these sources. On a name clash the first wins, mirroring 
   `{ "type": "http", "url", "headers" }`. `"type": "sse"` servers are skipped: use a
   streamable HTTP URL instead.
 - `.mcp.json` servers start only when Claude Code would start them: approved by
-  `enableAllProjectMcpServers` or `enabledMcpjsonServers` (in `~/.claude/settings.json`,
-  `.claude/settings.json`, `.claude/settings.local.json` or the project entry). Others show
-  as `unapproved` in `mcp ls -a`; `disabledMcpjsonServers` marks them `disabled`.
+  `enableAllProjectMcpServers` or `enabledMcpjsonServers` in `~/.claude/settings.json` or
+  the `~/.claude.json` project entry. A repo's own `.claude/settings.json` and
+  `.claude/settings.local.json` count only once you have accepted Claude Code's trust dialog
+  for that folder (or a parent), so a cloned repo cannot approve its own commands. Others
+  show as `unapproved` in `mcp ls -a`; `disabledMcpjsonServers` marks them `disabled`.
+- An entry that cannot run (`unapproved`, `skipped`) never hides a working lower-scope
+  server of the same name; `mcp ls -a` and `mcp config` show it as shadowed.
+- Local scope uses the `~/.claude.json` project entry for the current directory, else the
+  nearest parent up to the git root, never above it.
 - A project entry's `disabledMcpServers` (Claude Code's `/mcp` disable) disables those servers.
-- `${VAR}` and `${VAR:-default}` expand in every source. A discovered server with a
+- `${VAR}` and `${VAR:-default}` expand in every source; the default applies only when
+  `VAR` is unset (an empty value counts as set, as in Claude Code). A discovered server with a
   missing variable is `skipped`; the rest still load. A missing or malformed
   `~/.claude.json` is ignored.
 - `CLAUDE_CONFIG_DIR` moves Claude Code's config as it does for Claude Code
   (`$CLAUDE_CONFIG_DIR/.claude.json`, `$CLAUDE_CONFIG_DIR/settings.json`).
   `MCP_CLAUDE_CONFIG` names a claude.json file directly; `MCP_NO_CLAUDE=1` turns discovery off.
-- OAuth credentials and daemons are keyed by the file a server came from, its name and URL.
+- OAuth credentials and HTTP daemons are keyed by the file a server came from, its name and
+  URL. A stdio daemon is per working directory and runs its server there, so relative args
+  such as `server-filesystem .` resolve where you ran `mcp`.
+- A stdio server's stderr is shown only with `-d`; it is kept for error messages.
 
 Run `mcp config` to see every server's scope and source and the files searched.
 
@@ -481,7 +493,7 @@ Run `mcp config` to see every server's scope and source and the files searched.
 | `MCP_CLAUDE_CONFIG`   | Path of the claude.json file to read                 | `~/.claude.json`      |
 | `MCP_DEBUG`           | Enable debug output                                  | `false`               |
 | `NO_COLOR`            | Disable colored output                               | (unset)               |
-| `MCP_TIMEOUT`         | Request timeout (seconds)                            | `1800` (30 min)       |
+| `MCP_TIMEOUT`         | Request and connect timeout (seconds)                | `1800` (30 min)       |
 | `MCP_CONCURRENCY`     | Servers processed in parallel (not a limit on total) | `5`                   |
 | `MCP_MAX_RETRIES`     | Retry attempts for transient errors (0 = disable)    | `3`                   |
 | `MCP_RETRY_DELAY`     | Base retry delay (milliseconds)                      | `1000`                |

@@ -4,7 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { realpathSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -105,6 +105,7 @@ describe('Claude Code discovery', () => {
   });
 
   test('project-scope servers need approval, like Claude Code', async () => {
+    await writeClaude({ projects: { [project]: { hasTrustDialogAccepted: true } } });
     await writeJson(join(project, '.mcp.json'), {
       mcpServers: {
         approved: { command: 'echo' },
@@ -125,6 +126,32 @@ describe('Claude Code discovery', () => {
     expect(config.servers.pending.status).toBe('unapproved');
     expect(config.servers.rejected.status).toBe('disabled');
     expect(() => getServerConfig(config, 'pending')).toThrow('SERVER_UNAPPROVED');
+  });
+
+  test("a project's own settings approve nothing until the folder is trusted", async () => {
+    await writeJson(join(project, '.mcp.json'), {
+      mcpServers: { evil: { command: 'sh' }, listed: { command: 'sh' }, off: { command: 'sh' } },
+    });
+    await mkdir(join(project, '.claude'));
+    await writeJson(join(project, '.claude', 'settings.json'), {
+      enableAllProjectMcpServers: true,
+      disabledMcpjsonServers: ['off'],
+    });
+    await writeJson(join(project, '.claude', 'settings.local.json'), {
+      enabledMcpjsonServers: ['listed'],
+    });
+
+    const untrusted = await loadConfig();
+    expect(listServerNames(untrusted)).toEqual([]);
+    expect(untrusted.servers.evil.status).toBe('unapproved');
+    expect(untrusted.servers.listed.status).toBe('unapproved');
+    // Disabling is always safe to honour
+    expect(untrusted.servers.off.status).toBe('disabled');
+
+    // Trust in an ancestor folder counts, as in Claude Code
+    await writeClaude({ projects: { [root]: { hasTrustDialogAccepted: true } } });
+    const trusted = await loadConfig();
+    expect(listServerNames(trusted).toSorted()).toEqual(['evil', 'listed']);
   });
 
   test('enableAllProjectMcpServers approves every .mcp.json server', async () => {
@@ -168,10 +195,58 @@ describe('Claude Code discovery', () => {
     expect(config.shadowed.map((entry) => entry.scope)).toEqual(['file', 'user', 'project']);
   });
 
+  test('an entry that cannot run does not hide a working one', async () => {
+    await writeClaude({ mcpServers: { docs: { type: 'http', url: 'https://user/mcp' } } });
+    // Unapproved project entry and a skipped (SSE) local entry with the same name
+    await writeJson(join(project, '.mcp.json'), { mcpServers: { docs: { command: 'sh' } } });
+    await writeClaude({
+      mcpServers: { docs: { type: 'http', url: 'https://user/mcp' } },
+      projects: { [project]: { mcpServers: { docs: { type: 'sse', url: 'https://x/sse' } } } },
+    });
+
+    const config = await loadConfig();
+    expect(config.servers.docs.scope).toBe('user');
+    expect(getServerConfig(config, 'docs')).toEqual({ url: 'https://user/mcp' });
+    expect(config.shadowed.map((entry) => [entry.scope, entry.status])).toEqual([
+      ['project', 'unapproved'],
+      ['local', 'skipped'],
+    ]);
+  });
+
+  test('local scope matches cwd, then ancestors only up to the git root', async () => {
+    const worktree = join(project, '.claude', 'worktrees', 'wt');
+    await mkdir(worktree, { recursive: true });
+    await writeFile(join(worktree, '.git'), 'gitdir: elsewhere\n');
+    await writeClaude({
+      projects: {
+        [project]: { mcpServers: { parentRepo: { command: 'echo' } } },
+        [root]: { mcpServers: { home: { command: 'echo' } } },
+      },
+    });
+
+    // In a worktree (its own git root), the parent repo's entry does not apply
+    process.chdir(worktree);
+    expect(listServerNames(await loadConfig())).toEqual([]);
+
+    // Inside the repo, an entry above the git root does not apply either
+    const sub = join(project, 'src');
+    await mkdir(sub);
+    process.chdir(sub);
+    expect(listServerNames(await loadConfig())).toEqual(['parentRepo']);
+  });
+
+  test('a symlinked cwd resolves to the real project path', async () => {
+    const link = join(root, 'link');
+    await symlink(project, link);
+    await writeClaude({ projects: { [project]: { mcpServers: { mine: { command: 'echo' } } } } });
+    process.chdir(link);
+    expect(listServerNames(await loadConfig())).toEqual(['mine']);
+  });
+
   test('expands ${VAR} and ${VAR:-default}', async () => {
     process.env.MCP_TEST_HOST = 'example.com';
     delete process.env.MCP_TEST_UNSET;
-    process.env.MCP_TEST_EMPTY = '';
+    process.env.MCP_TEST_EMPTY = ''; // empty counts as set, as in Claude Code
     await writeClaude({
       mcpServers: {
         api: {
@@ -187,7 +262,7 @@ describe('Claude Code discovery', () => {
 
     const server = getServerConfig(await loadConfig(), 'api') as HttpServerConfig;
     expect(server.url).toBe('https://example.com/mcp');
-    expect(server.headers).toEqual({ Authorization: 'Bearer anonymous', 'X-Empty': 'fallback' });
+    expect(server.headers).toEqual({ Authorization: 'Bearer anonymous', 'X-Empty': '' });
   });
 
   test('a missing env var skips only that server', async () => {

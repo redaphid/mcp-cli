@@ -414,7 +414,7 @@ const ENV_REF = /\$\{([^}:]+)(?::-([^}]*))?\}/g;
 
 /**
  * Expand `${VAR}` and `${VAR:-default}` in every string of a value.
- * `:-default` applies when VAR is unset or empty; unset vars without a default
+ * `:-default` applies only when VAR is unset (empty counts as set, as in Claude Code); unset vars without a default
  * expand to '' and are reported in `missing`.
  */
 export function expandEnvVars<T>(value: T): { value: T; missing: string[] } {
@@ -423,7 +423,7 @@ export function expandEnvVars<T>(value: T): { value: T; missing: string[] } {
     if (typeof node === 'string') {
       return node.replace(ENV_REF, (_match, name: string, fallback: string | undefined) => {
         const env = process.env[name];
-        if (fallback !== undefined) return env ? env : fallback;
+        if (fallback !== undefined) return env !== undefined ? env : fallback;
         if (env === undefined) {
           missing.push(name);
           return '';
@@ -567,8 +567,15 @@ function discoveredEntry(
 function buildConfig(entries: ServerEntry[], searched: SearchedFile[]): McpServersConfig {
   const servers: Record<string, ServerEntry> = {};
   const shadowed: ServerEntry[] = [];
+  // Entries arrive lowest precedence first. A higher scope wins, except that an entry
+  // that cannot run (unapproved, skipped) never hides one that can (enabled, disabled).
+  const usable = (entry: ServerEntry) => entry.status === 'enabled' || entry.status === 'disabled';
   for (const entry of entries) {
     const previous = servers[entry.name];
+    if (previous && usable(previous) && !usable(entry)) {
+      shadowed.push(entry);
+      continue;
+    }
     if (previous) shadowed.push(previous);
     servers[entry.name] = entry;
   }

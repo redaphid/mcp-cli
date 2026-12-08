@@ -9,7 +9,7 @@
  * or `enabledMcpjsonServers` in a settings file or the project entry.
  */
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
@@ -28,6 +28,8 @@ export interface SearchedFile {
   path: string;
   found: boolean;
   error?: string;
+  /** Why a found file was only partly used */
+  note?: string;
 }
 
 export interface ClaudeDiscovery {
@@ -103,19 +105,34 @@ function projectDirs(start: string): string[] {
   }
 }
 
-/** The `projects` entry for cwd or its nearest ancestor */
+/** The `projects` entry for cwd, else its nearest ancestor up to the git root */
 function findProjectEntry(
   projects: unknown,
-  cwd: string
+  dirs: string[]
 ): { key: string; entry: Record<string, unknown> } | undefined {
   if (!isRecord(projects)) return undefined;
-  let dir = cwd;
-  for (;;) {
+  for (const dir of dirs) {
     const entry = projects[dir];
     if (isRecord(entry)) return { key: dir, entry };
-    const parent = dirname(dir);
-    if (parent === dir) return undefined;
-    dir = parent;
+  }
+  return undefined;
+}
+
+/** True when Claude Code's trust dialog was accepted for `dir` or an ancestor */
+function isTrusted(projects: unknown, dir: string): boolean {
+  if (!isRecord(projects)) return false;
+  for (let current = dir; ; current = dirname(current)) {
+    const entry = projects[current];
+    if (isRecord(entry) && entry.hasTrustDialogAccepted === true) return true;
+    if (dirname(current) === current) return false;
+  }
+}
+
+function realDir(path: string): string {
+  try {
+    return realpathSync(resolve(path));
+  } catch {
+    return resolve(path);
   }
 }
 
@@ -125,7 +142,7 @@ function findProjectEntry(
 export function discoverClaudeConfig(cwd = process.cwd()): ClaudeDiscovery {
   const searched: SearchedFile[] = [];
   const layers: ClaudeLayer[] = [];
-  const root = resolve(cwd);
+  const root = realDir(cwd);
 
   const claudePath = claudeJsonPath();
   const claude = readJson(claudePath, 'user', searched);
@@ -146,7 +163,7 @@ export function discoverClaudeConfig(cwd = process.cwd()): ClaudeDiscovery {
     }
   }
 
-  const project = findProjectEntry(claude?.projects, root);
+  const project = findProjectEntry(claude?.projects, dirs);
   const local = project?.entry;
   searched.push({
     role: 'local',
@@ -161,23 +178,36 @@ export function discoverClaudeConfig(cwd = process.cwd()): ClaudeDiscovery {
     });
   }
 
-  // Approval settings: user settings, then each project's .claude/settings{,.local}.json
-  const settingsPaths = [
+  // Approval settings. User settings and the claude.json project entry always count.
+  // A project's own .claude/settings{,.local}.json is committed with the repo, so (as in
+  // Claude Code) its approvals count only once the folder is trusted; otherwise a cloned
+  // repo could approve its own .mcp.json commands. Its disables always count.
+  const userSettings = [
     join(claudeConfigDir(), 'settings.json'),
     join(claudeConfigDir(), 'settings.local.json'),
-  ];
-  for (const dir of new Set([...mcpJsonDirs, root])) {
-    settingsPaths.push(join(dir, '.claude', 'settings.json'));
-    settingsPaths.push(join(dir, '.claude', 'settings.local.json'));
+  ].map((path) => readJson(path, 'settings', searched));
+  const approving = userSettings.filter((s): s is Record<string, unknown> => s !== undefined);
+  const disabling = [...approving];
+  if (local) {
+    approving.push(local);
+    disabling.push(local);
   }
-  const settings = [...new Set(settingsPaths)]
-    .map((path) => readJson(path, 'settings', searched))
-    .filter((s): s is Record<string, unknown> => s !== undefined);
-  if (local) settings.push(local);
 
-  const enabled = new Set(settings.flatMap((s) => stringList(s.enabledMcpjsonServers)));
-  const disabledJson = new Set(settings.flatMap((s) => stringList(s.disabledMcpjsonServers)));
-  const enableAll = settings.some((s) => s.enableAllProjectMcpServers === true);
+  for (const dir of new Set([...mcpJsonDirs, root])) {
+    const trusted = isTrusted(claude?.projects, dir);
+    for (const name of ['settings.json', 'settings.local.json']) {
+      const settings = readJson(join(dir, '.claude', name), 'settings', searched);
+      if (!settings) continue;
+      disabling.push(settings);
+      if (trusted) approving.push(settings);
+      else
+        searched[searched.length - 1].note = 'folder not trusted in Claude Code; approvals ignored';
+    }
+  }
+
+  const enabled = new Set(approving.flatMap((s) => stringList(s.enabledMcpjsonServers)));
+  const disabledJson = new Set(disabling.flatMap((s) => stringList(s.disabledMcpjsonServers)));
+  const enableAll = approving.some((s) => s.enableAllProjectMcpServers === true);
 
   return {
     layers,
