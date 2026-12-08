@@ -38,7 +38,9 @@ Measured with Bun 1.3.5 on Linux by running `bun src/index.ts ls -a` with no fla
 holding the input. "Reaches" means the folder's code ran or its server started. Every row is a
 test in `tests/integration/untrusted-autoload.test.ts`, run against the binary, the script
 through its `#!` line, and the stdio daemon each one starts in the folder (`src/daemon-client.ts`
-starts a source-mode daemon with the same flags as the `#!` line).
+starts a source-mode daemon with the same flags as the `#!` line). Every primitive command (`resource`, `prompt`,
+`complete`, `ping`, and the streaming `resource watch` and `log`) runs every row the same four
+ways: the binary and the script, each with and without its daemon.
 
 | Input in the folder                                                          | Reaches `bun <file>` with no flags                                       | Closed in the script and daemon by | Closed in the binary by                                   |
 | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ---------------------------------- | --------------------------------------------------------- |

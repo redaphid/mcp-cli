@@ -4,7 +4,8 @@
  * user has not trusted, trying to run its own code or servers through that input. Every
  * row runs against the compiled binary (built by package.json's `build` script), the
  * script through its own `#!` line (as `bun install -g` links it), and the stdio daemon
- * each of them starts in that folder.
+ * each of them starts in that folder. Every primitive command (resource, prompt, complete,
+ * ping, and the streaming resource watch and log) runs the same four ways.
  */
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
@@ -18,6 +19,9 @@ import { $ } from 'bun';
 const repoRoot = join(import.meta.dir, '..', '..');
 const script = join(repoRoot, 'src', 'index.ts');
 const cwdServer = join(repoRoot, 'tests', 'fixtures', 'cwd-server.ts');
+const primitivesServer = join(repoRoot, 'tests', 'fixtures', 'primitives-server.ts');
+/** How the user's own config starts a bun server: its bun ignores the folder's config */
+const hardenedBun = ['--no-env-file', '--config=/dev/null', '--tsconfig-override=/dev/null'];
 
 let root: string;
 let binary: string;
@@ -216,6 +220,22 @@ const rows: Record<string, Row> = {
   },
 };
 
+/**
+ * Every primitive command, against the servers in primitives.json. The last two are the
+ * streaming commands, which connect and are then refused (exit 1) for a missing capability
+ */
+const PRIMITIVE_COMMANDS = [
+  ['resource', 'ls', 'prims'],
+  ['resource', 'template', 'ls', 'prims'],
+  ['resource', 'cat', 'prims', 'note://one'],
+  ['prompt', 'ls', 'prims'],
+  ['prompt', 'get', 'prims', 'review', 'lang=ts'],
+  ['complete', 'prims', 'review', 'lang', 't'],
+  ['ping', 'prims'],
+  ['resource', 'watch', 'nosub', 'note://one'],
+  ['log', 'bare', 'debug'],
+];
+
 const modes = {
   binary: () => binary,
   script: () => script,
@@ -239,7 +259,11 @@ async function run(
   extra: Record<string, string | undefined> = {}
 ) {
   const result = await $`${modes[mode]()} ${args}`.cwd(cwd).env(env(extra)).nothrow().quiet();
-  return { stdout: result.stdout.toString(), stderr: result.stderr.toString() };
+  return {
+    stdout: result.stdout.toString(),
+    stderr: result.stderr.toString(),
+    code: result.exitCode,
+  };
 }
 
 beforeAll(async () => {
@@ -261,8 +285,26 @@ beforeAll(async () => {
       mcpServers: {
         here: {
           command: 'bun',
-          args: ['--no-env-file', '--config=/dev/null', '--tsconfig-override=/dev/null', cwdServer],
+          args: [...hardenedBun, cwdServer],
         },
+      },
+    })
+  );
+
+  // Servers for the primitive commands: one with every primitive, one without
+  // resources.subscribe and one with tools only, so the streaming commands connect and
+  // are refused instead of waiting for Ctrl-C
+  const fixture = (...flags: string[]) => ({
+    command: 'bun',
+    args: [...hardenedBun, primitivesServer, ...flags],
+  });
+  await writeFile(
+    join(root, 'primitives.json'),
+    JSON.stringify({
+      mcpServers: {
+        prims: fixture(),
+        nosub: fixture('--no-subscribe'),
+        bare: fixture('--bare'),
       },
     })
   );
@@ -288,6 +330,38 @@ for (const mode of Object.keys(modes) as (keyof typeof modes)[]) {
       });
     }
   });
+
+  for (const daemon of [false, true]) {
+    describe(`${mode}'s primitive commands${daemon ? ' through its daemon' : ''} in an untrusted folder`, () => {
+      for (const [name, row] of Object.entries(rows)) {
+        test(`${name}: every command works and nothing of the folder runs`, async () => {
+          const { cwd, marker } = await folder(row);
+          const config = ['-c', join(root, 'primitives.json')];
+          const extra = daemon ? { MCP_NO_DAEMON: undefined, MCP_DEBUG: '1' } : {};
+
+          const results = [];
+          for (const args of PRIMITIVE_COMMANDS) {
+            const result = await run(mode, [...config, ...args], cwd, extra);
+            results.push({
+              args: args.join(' '),
+              code: result.code,
+              viaDaemon: result.stderr.includes('Using daemon connection'),
+            });
+          }
+
+          expect({ ran: existsSync(marker), results }).toEqual({
+            ran: false,
+            results: PRIMITIVE_COMMANDS.map((args, i) => ({
+              args: args.join(' '),
+              code: i < PRIMITIVE_COMMANDS.length - 2 ? 0 : 1,
+              // Streaming commands keep their own connection, never the daemon
+              viaDaemon: daemon && i < PRIMITIVE_COMMANDS.length - 2,
+            })),
+          });
+        }, 60000);
+      }
+    });
+  }
 
   describe(`${mode}'s daemon in an untrusted folder`, () => {
     for (const [name, row] of Object.entries(rows)) {
