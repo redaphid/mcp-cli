@@ -1,14 +1,18 @@
 # AGENTS.md
 
-- Repo is a Bun/TypeScript CLI; `src/index.ts` is the entrypoint and `src/commands/*` hold the subcommands.
+- Repo is a Bun/TypeScript CLI (binary `mcp`, alias `mcp-cli`); `src/index.ts` is the entrypoint and `src/commands/*` hold the command handlers.
+- The command surface is docker-shaped and table-driven: every command is one entry in `COMMANDS` in `src/cli.ts` (words like `tool ls`, aliases, usage, accepted flags, a positional `check`, and `run`). `parseCli` is pure; help, management-command groups and closest-command suggestions all derive from the table. Add a command by adding an entry; add a flag to `FLAGS` and list it in the command's `flags`.
+- Commands: `ls` (`server ls`), `tool ls` (`tools`), `inspect` (`server inspect`, `tool inspect`), `call` (`run`), `grep` (`search`), `skill ls|cat`, `resource cat`, `auth login|logout|status`, `config`, `version`, `help`. Lists print docker-style tables (`formatTable` in `src/output.ts`); `--format json` or a `{{.field}}` template work on lists and `inspect`.
 - Bun version is pinned in two places: `mise.toml` (`[tools] bun`, exact) and `package.json` `engines.bun` (`~x.y.z`). Change both together, along with the Bun prerequisite in `README.md`. CI and release workflows read `engines.bun` via `setup-bun`'s `bun-version-file: package.json`.
 - `src/client.ts` handles server connections and daemon fallback; `src/daemon.ts` is the background socket daemon.
 - MCP SDK is `@modelcontextprotocol/client` (v2); only `src/client.ts`, `src/oauth.ts` and `src/skills.ts` import it. `src/skills.ts` wraps the SDK's `ext/skills` `SkillsClient` (SEP-2640), which does all skill verification. Keep the default (legacy) `versionNegotiation`: `'auto'` adds a probe round trip, which the SDK advises against for spawn-per-invocation CLIs.
-- Config search order is: `-c/--config` or `MCP_CONFIG_PATH`, then `./mcp_servers.json`, `~/.mcp_servers.json`, `~/.config/mcp/mcp_servers.json`.
-- `call` reads JSON from stdin when no inline args are given; a literal `-` is treated as “read stdin”.
+- Config: `-c/--config` or `MCP_CONFIG_PATH` uses only that file (strict validation, strict env). Otherwise `loadConfig` merges Claude Code's config (`src/claude-config.ts`: user = `~/.claude.json` `mcpServers`, local = `projects[<cwd or ancestor>].mcpServers`, project = `.mcp.json` from cwd up to the git root) with the first of `./mcp_servers.json`, `~/.mcp_servers.json`, `~/.config/mcp/mcp_servers.json`. Precedence on a name clash: local > project > user > file. Every server is a `ServerEntry` with `scope`, source `path` and `status` (`enabled|disabled|unapproved|skipped`); a bad discovered entry (SSE, missing `${VAR}`, wrong shape) is `skipped`, never fatal. `.mcp.json` servers need Claude Code approval (`enableAllProjectMcpServers`/`enabledMcpjsonServers`). `getServerSourcePath` gives the file that namespaces OAuth credentials and daemons.
+- Claude discovery env: `CLAUDE_CONFIG_DIR` (file is `$CLAUDE_CONFIG_DIR/.claude.json`), `MCP_CLAUDE_CONFIG` (the file itself), `MCP_NO_CLAUDE=1` (off). `bunfig.toml` preloads `tests/setup.ts`, which points `CLAUDE_CONFIG_DIR` at an empty temp dir so tests never read the real `~/.claude.json`.
+- `call` reads JSON from stdin when no inline args and no `--arg` are given; a literal `-` always reads stdin. `--arg key=value` pairs (JSON-parsed when valid) override JSON keys.
 - `grep` matches tool names only, not server names or descriptions.
+- `${VAR}` and `${VAR:-default}` expand in every config source.
 - `list`/`grep` fan out with a concurrency limit from `MCP_CONCURRENCY`; disable daemon caching with `MCP_NO_DAEMON=1` for deterministic runs/tests.
-- `MCP_STRICT_ENV` defaults to strict; missing `${VAR}` references in config fail unless set to `false`/`0`.
+- `MCP_STRICT_ENV` defaults to strict; missing `${VAR}` references in a `-c` config fail unless set to `false`/`0`. Discovered configs skip just the affected server.
 - Useful env vars: `MCP_TIMEOUT`, `MCP_MAX_RETRIES`, `MCP_RETRY_DELAY`, `MCP_DAEMON_TIMEOUT`, `MCP_DEBUG`.
 - Use Bun scripts: `bun run dev`, `bun run build`, `bun test`, `bun test --timeout 30000 tests/integration`, `bun run typecheck`, `bun run lint`, `bun run lint:fix`, `bun run fmt`, `bun run fmt:check`.
 - macOS local builds: `bun run sign:setup` (once) creates a self-signed "mcp-cli local" identity; `bun run sign` signs `dist/mcp-cli` so Keychain grants survive rebuilds. Release binaries stay ad-hoc signed.
