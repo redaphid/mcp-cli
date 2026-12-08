@@ -238,7 +238,7 @@ describe('OAuth', () => {
     );
 
     expect((error as Error & { code?: ErrorCode }).code).toBe(ErrorCode.AUTH_ERROR);
-    expect(error.message).toContain('mcp-cli auth login test');
+    expect(error.message).toContain('mcp auth login test');
   });
 
   test('turns OAuth invalid_token responses into an auth error', () => {
@@ -249,7 +249,7 @@ describe('OAuth', () => {
     );
 
     expect((error as Error & { code?: ErrorCode }).code).toBe(ErrorCode.AUTH_ERROR);
-    expect(error.message).toContain('mcp-cli auth login notion');
+    expect(error.message).toContain('mcp auth login notion');
   });
 
   test('turns an SDK HTTP 401 with an empty body into an auth error', () => {
@@ -262,7 +262,7 @@ describe('OAuth', () => {
     );
 
     expect((error as Error & { code?: ErrorCode }).code).toBe(ErrorCode.AUTH_ERROR);
-    expect(error.message).toContain('mcp-cli auth login linear');
+    expect(error.message).toContain('mcp auth login linear');
   });
 
   test('preserves static authorization errors', () => {
@@ -392,7 +392,7 @@ describe('OAuth token refresh', () => {
 
       const cli = join(import.meta.dir, '..', 'src', 'index.ts');
       const result =
-        await $`MCP_NO_DAEMON=1 MCP_MAX_RETRIES=0 MCP_OAUTH_DIR=${oauthDir} MCP_OAUTH_KEY_STORE=file bun run ${cli} -c ${configPath} info expired`
+        await $`MCP_NO_DAEMON=1 MCP_MAX_RETRIES=0 MCP_OAUTH_DIR=${oauthDir} MCP_OAUTH_KEY_STORE=file bun run ${cli} -c ${configPath} inspect expired`
           .quiet()
           .nothrow();
 

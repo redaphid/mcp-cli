@@ -18,6 +18,7 @@ import {
   getSocketPath,
 } from './config.js';
 import { type MasterKeyHandoff, adoptMasterKey } from './credential-store.js';
+import { isOpName, runOp } from './primitives.js';
 import {
   type Skill,
   type SkillVerificationDetails,
@@ -44,8 +45,12 @@ export interface DaemonRequest {
     | 'listSkills'
     | 'getSkill'
     | 'readSkillFile'
-    | 'readResource';
+    | 'readResource'
+    | 'op';
   toolName?: string;
+  /** For 'op': which primitive operation, and its params */
+  op?: string;
+  params?: unknown;
   args?: Record<string, unknown>;
   uri?: string;
   skill?: Skill;
@@ -418,6 +423,18 @@ export async function runDaemon(
           }
           const file = await readSkillFile(mcpClient.client, request.skill, request.ref);
           return { id: request.id, success: true, data: file };
+        }
+
+        case 'op': {
+          if (!isOpName(request.op)) {
+            return {
+              id: request.id,
+              success: false,
+              error: { code: 'UNKNOWN_TYPE', message: `Unknown op: ${String(request.op)}` },
+            };
+          }
+          const data = await runOp(mcpClient.client, request.op, request.params as never);
+          return { id: request.id, success: true, data };
         }
 
         case 'close':

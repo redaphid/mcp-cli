@@ -2,7 +2,7 @@
   "name": "mcp-cli",
   "version": "0.6.0",
   "private": true,
-  "description": "A lightweight CLI for interacting with MCP (Model Context Protocol) servers",
+  "description": "A docker-style CLI for MCP (Model Context Protocol) servers that reads Claude Code config",
   "keywords": [
     "agents",
     "ai",
@@ -22,17 +22,18 @@
     "url": "https://github.com/w33ble/mcp-cli"
   },
   "bin": {
+    "mcp": "src/index.ts",
     "mcp-cli": "src/index.ts"
   },
   "type": "module",
   "main": "src/index.ts",
   "scripts": {
     "dev": "bun run src/index.ts",
-    "build": "bun build --compile --minify src/index.ts --outfile dist/mcp-cli",
-    "build:linux": "bun build --compile --minify --target=bun-linux-x64 src/index.ts --outfile dist/mcp-cli-linux-x64",
-    "build:linux-arm": "bun build --compile --minify --target=bun-linux-arm64 src/index.ts --outfile dist/mcp-cli-linux-arm64",
-    "build:macos": "bun build --compile --minify --target=bun-darwin-x64 src/index.ts --outfile dist/mcp-cli-darwin-x64",
-    "build:macos-arm": "bun build --compile --minify --target=bun-darwin-arm64 src/index.ts --outfile dist/mcp-cli-darwin-arm64",
+    "build": "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --minify src/index.ts --outfile dist/mcp",
+    "build:linux": "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --minify --target=bun-linux-x64 src/index.ts --outfile dist/mcp-cli-linux-x64",
+    "build:linux-arm": "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --minify --target=bun-linux-arm64 src/index.ts --outfile dist/mcp-cli-linux-arm64",
+    "build:macos": "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --minify --target=bun-darwin-x64 src/index.ts --outfile dist/mcp-cli-darwin-x64",
+    "build:macos-arm": "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --minify --target=bun-darwin-arm64 src/index.ts --outfile dist/mcp-cli-darwin-arm64",
     "build:all": "bun run build:linux && bun run build:linux-arm && bun run build:macos && bun run build:macos-arm",
     "sign": "scripts/codesign.sh sign",
     "sign:setup": "scripts/codesign.sh setup",

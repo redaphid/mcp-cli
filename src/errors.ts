@@ -64,9 +64,11 @@ export function configSearchError(): CliError {
   return {
     code: ErrorCode.CLIENT_ERROR,
     type: 'CONFIG_NOT_FOUND',
-    message: 'No mcp_servers.json found in search paths',
-    details: 'Searched: ./mcp_servers.json, ~/.mcp_servers.json, ~/.config/mcp/mcp_servers.json',
-    suggestion: 'Create mcp_servers.json in current directory or use -c/--config to specify path',
+    message: 'No MCP servers found',
+    details:
+      'Searched Claude Code config (~/.claude.json, .mcp.json) and mcp_servers.json (./, ~/, ~/.config/mcp/)',
+    suggestion:
+      "Add a server with 'claude mcp add', create mcp_servers.json, or use -c/--config. Run 'mcp config' to see the paths searched",
   };
 }
 
@@ -94,7 +96,8 @@ export function configMissingFieldError(path: string): CliError {
 // Server Errors
 // ============================================================================
 
-export function serverNotFoundError(serverName: string, available: string[]): CliError {
+export function serverNotFoundError(serverName: string, servers: string[]): CliError {
+  const available = servers.toSorted();
   const availableList = available.length > 0 ? available.join(', ') : '(none)';
   return {
     code: ErrorCode.CLIENT_ERROR,
@@ -103,17 +106,36 @@ export function serverNotFoundError(serverName: string, available: string[]): Cl
     details: `Available servers: ${availableList}`,
     suggestion:
       available.length > 0
-        ? `Use one of: ${available.map((s) => `mcp-cli ${s}`).join(', ')}`
+        ? `Use one of: ${available.map((s) => `mcp inspect ${s}`).join(', ')}`
         : `Add server to mcp_servers.json: { "mcpServers": { "${serverName}": { ... } } }`,
   };
 }
 
-export function serverDisabledError(serverName: string): CliError {
+export function serverDisabledError(
+  serverName: string,
+  source?: { path: string; reason?: string }
+): CliError {
   return {
     code: ErrorCode.CLIENT_ERROR,
     type: 'SERVER_DISABLED',
     message: `Server "${serverName}" is disabled in config`,
-    suggestion: `Remove "enabled": false from "${serverName}" in mcp_servers.json to use it`,
+    details: source ? `${source.reason ?? '"enabled": false'} (${source.path})` : undefined,
+    suggestion: source?.reason
+      ? `Re-enable "${serverName}" in Claude Code (/mcp) to use it`
+      : `Remove "enabled": false from "${serverName}" in its config to use it`,
+  };
+}
+
+export function serverUnavailableError(
+  serverName: string,
+  source: { path: string; status: string; reason?: string }
+): CliError {
+  return {
+    code: ErrorCode.CLIENT_ERROR,
+    type: source.status === 'unapproved' ? 'SERVER_UNAPPROVED' : 'SERVER_SKIPPED',
+    message: `Server "${serverName}" cannot be used (${source.status})`,
+    details: `${source.reason ?? 'unknown reason'} (${source.path})`,
+    suggestion: `Run 'mcp config' to see where each server comes from`,
   };
 }
 
@@ -161,7 +183,7 @@ export function toolNotFoundError(
     type: 'TOOL_NOT_FOUND',
     message: `Tool "${toolName}" not found in server "${serverName}"`,
     details: availableTools ? `Available tools: ${toolList}${moreCount}` : undefined,
-    suggestion: `Run 'mcp-cli ${serverName}' to see all available tools`,
+    suggestion: `Run 'mcp tool ls ${serverName}' to see all available tools`,
   };
 }
 
@@ -170,9 +192,9 @@ export function toolExecutionError(toolName: string, serverName: string, cause: 
 
   // Detect common MCP error patterns
   if (cause.includes('validation') || cause.includes('invalid_type')) {
-    suggestion = `Run 'mcp-cli ${serverName}/${toolName}' to see the input schema, then fix arguments`;
+    suggestion = `Run 'mcp inspect ${serverName}/${toolName}' to see the input schema, then fix arguments`;
   } else if (cause.includes('required')) {
-    suggestion = `Missing required argument. Run 'mcp-cli ${serverName}/${toolName}' to see required fields`;
+    suggestion = `Missing required argument. Run 'mcp inspect ${serverName}/${toolName}' to see required fields`;
   } else if (cause.includes('permission') || cause.includes('denied')) {
     suggestion = 'Permission denied. Check file/resource permissions';
   } else if (cause.includes('not found') || cause.includes('ENOENT')) {
@@ -207,7 +229,7 @@ export function skillsNotSupportedError(serverName: string): CliError {
     code: ErrorCode.CLIENT_ERROR,
     type: 'SKILLS_NOT_SUPPORTED',
     message: `Server "${serverName}" does not advertise the skills extension`,
-    suggestion: `Read the resource without verification: mcp-cli read ${serverName} <uri>`,
+    suggestion: `Read the resource without verification: mcp resource cat ${serverName} <uri>`,
   };
 }
 
@@ -221,7 +243,7 @@ export function skillNotFoundError(
     type: 'SKILL_NOT_FOUND',
     message: `Skill "${skill}" not found in server "${serverName}"`,
     details: available.length > 0 ? `Listed skills: ${available.join(', ')}` : undefined,
-    suggestion: `Run 'mcp-cli skills ${serverName}' to list skills; unlisted skills can be read by their SKILL.md URI`,
+    suggestion: `Run 'mcp skill ls ${serverName}' to list skills; unlisted skills can be read by their SKILL.md URI`,
   };
 }
 
@@ -231,7 +253,7 @@ export function ambiguousSkillError(name: string, serverName: string, uris: stri
     type: 'AMBIGUOUS_SKILL',
     message: `Skill name "${name}" matches ${uris.length} skills in server "${serverName}"`,
     details: `Matching URIs: ${uris.join(', ')}`,
-    suggestion: `Use the URI instead: mcp-cli skill ${serverName} <uri>`,
+    suggestion: `Use the URI instead: mcp skill cat ${serverName} <uri>`,
   };
 }
 
@@ -264,18 +286,85 @@ export function resourceReadError(serverName: string, uri: string, cause: string
 }
 
 // ============================================================================
-// Argument Errors
+// Primitive Errors (resources, prompts, completion, logging, ping)
 // ============================================================================
 
-export function invalidTargetError(target: string): CliError {
+/** Where each capability is defined in the 2025-11-25 spec, for the error text */
+const CAPABILITY_FEATURE: Record<string, string> = {
+  resources: 'resources',
+  'resources.subscribe': 'resource subscriptions',
+  prompts: 'prompts',
+  completions: 'argument completion',
+  logging: 'logging',
+};
+
+export function capabilityNotAdvertisedError(
+  serverName: string,
+  capability: string,
+  method: string
+): CliError {
   return {
     code: ErrorCode.CLIENT_ERROR,
-    type: 'INVALID_TARGET',
-    message: `Invalid target format: "${target}"`,
-    details: 'Expected format: server/tool',
-    suggestion: `Use 'mcp-cli <server>/<tool> <json>' format, e.g., 'mcp-cli github/search_repos '{"query":"mcp"}''`,
+    type: 'CAPABILITY_NOT_ADVERTISED',
+    message: `Server "${serverName}" does not advertise the ${capability} capability`,
+    details: `Not sending ${method}: a client uses only the capabilities a server declares in initialize, and this server declares no ${CAPABILITY_FEATURE[capability] ?? capability}`,
+    suggestion: `Run 'mcp server inspect ${serverName}' to see what it advertises`,
   };
 }
+
+export function methodRemovedError(
+  serverName: string,
+  protocolVersion: string,
+  method: string,
+  replacement: string
+): CliError {
+  return {
+    code: ErrorCode.CLIENT_ERROR,
+    type: 'METHOD_NOT_IN_REVISION',
+    message: `Server "${serverName}" speaks MCP ${protocolVersion}, which has no ${method}`,
+    details: `Not sending ${method}: ${replacement}`,
+  };
+}
+
+export function primitiveRequestError(serverName: string, method: string, cause: string): CliError {
+  return {
+    code: ErrorCode.SERVER_ERROR,
+    type: 'REQUEST_FAILED',
+    message: `${method} failed on server "${serverName}"`,
+    details: cause,
+  };
+}
+
+export function invalidPromptArgsError(cause: string): CliError {
+  return {
+    code: ErrorCode.CLIENT_ERROR,
+    type: 'INVALID_PROMPT_ARGUMENTS',
+    message: `Invalid prompt arguments: ${cause}`,
+    suggestion: `Pass key=value words, one JSON object of strings, or --arg key=value`,
+  };
+}
+
+export function invalidProtocolError(message: string): CliError {
+  return {
+    code: ErrorCode.CLIENT_ERROR,
+    type: 'INVALID_PROTOCOL',
+    message,
+    suggestion: 'Unset MCP_PROTOCOL for the initialize handshake (2025-11-25)',
+  };
+}
+
+export function invalidLogLevelError(level: string, levels: string[]): CliError {
+  return {
+    code: ErrorCode.CLIENT_ERROR,
+    type: 'INVALID_LOG_LEVEL',
+    message: `Unknown log level "${level}"`,
+    details: `Levels (RFC 5424, least severe first): ${levels.join(', ')}`,
+  };
+}
+
+// ============================================================================
+// Argument Errors
+// ============================================================================
 
 export function invalidJsonArgsError(input: string, parseError?: string): CliError {
   // Truncate long input
@@ -286,83 +375,64 @@ export function invalidJsonArgsError(input: string, parseError?: string): CliErr
     type: 'INVALID_JSON_ARGUMENTS',
     message: 'Invalid JSON in tool arguments',
     details: parseError ? `Parse error: ${parseError}` : `Input: ${truncated}`,
-    suggestion: `Use valid JSON: '{"path": "./file.txt"}'. Run 'mcp-cli info <server> <tool>' for the schema.`,
+    suggestion: `Use valid JSON: '{"path": "./file.txt"}'. Run 'mcp inspect <server>/<tool>' for the schema.`,
   };
 }
 
-export function unknownOptionError(option: string): CliError {
+export function unknownOptionError(option: string, command?: string): CliError {
   // Provide context-aware suggestions for common mistakes
   let suggestion: string;
 
-  const optionLower = option.toLowerCase().replace(/^-+/, '');
+  const optionLower = option.toLowerCase().replace(/^-+/, '').split('=')[0];
 
   if (['server', 's'].includes(optionLower)) {
-    suggestion = `Server is a positional argument. Use 'mcp-cli info <server>'`;
+    suggestion = `Server is a positional argument. Use 'mcp inspect <server>'`;
   } else if (['tool', 't'].includes(optionLower)) {
-    suggestion = `Tool is a positional argument. Use 'mcp-cli call <server> <tool>'`;
-  } else if (['args', 'arguments', 'a', 'input'].includes(optionLower)) {
-    suggestion = `Pass JSON directly: 'mcp-cli call <server> <tool> '{"key": "value"}''`;
+    suggestion = `Tool is a positional argument. Use 'mcp call <server> <tool>'`;
+  } else if (['args', 'arguments', 'input', 'json'].includes(optionLower)) {
+    suggestion = `Pass JSON directly: 'mcp call <server> <tool> '{"key": "value"}'', or repeat --arg key=value`;
   } else if (['pattern', 'p', 'search', 'query'].includes(optionLower)) {
-    suggestion = `Use 'mcp-cli grep "*pattern*"'`;
+    suggestion = `Use 'mcp grep "*pattern*"'`;
   } else if (['call', 'run', 'exec'].includes(optionLower)) {
-    suggestion = `Use 'call' as a subcommand, not option: 'mcp-cli call <server> <tool>'`;
-  } else if (['info', 'list', 'get'].includes(optionLower)) {
-    suggestion = `Use 'info' as a subcommand, not option: 'mcp-cli info <server>'`;
+    suggestion = `Use 'call' as a command, not an option: 'mcp call <server> <tool>'`;
+  } else if (['info', 'inspect', 'list', 'ls', 'get'].includes(optionLower)) {
+    suggestion = `Use a command, not an option: 'mcp ls' or 'mcp inspect <server>'`;
   } else {
-    suggestion =
-      'Valid options: -c/--config <path>, -d/--with-descriptions, -h/--help, -v/--version';
+    suggestion = `Run 'mcp ${command ? `${command} ` : ''}--help' to see valid options`;
   }
 
   return {
     code: ErrorCode.CLIENT_ERROR,
     type: 'UNKNOWN_OPTION',
-    message: `Unknown option: ${option}`,
+    message: command ? `Unknown option for ${command}: ${option}` : `Unknown option: ${option}`,
     suggestion,
   };
 }
 
-export function missingArgumentError(command: string, argument: string): CliError {
-  // Provide command-specific format examples
-  let suggestion: string;
-
-  switch (command) {
-    case 'call':
-      if (argument.includes('server')) {
-        suggestion = `Use 'mcp-cli call <server> <tool> '{"key": "value"}''`;
-      } else {
-        suggestion = `Use 'mcp-cli call <server> <tool> '{"key": "value"}''`;
-      }
-      break;
-    case 'grep':
-      suggestion = `Use 'mcp-cli grep "*pattern*"'`;
-      break;
-    case '-c/--config':
-      suggestion = `Use 'mcp-cli -c /path/to/mcp_servers.json'`;
-      break;
-    case 'skill':
-      suggestion = `Use 'mcp-cli skill <server> <name|uri> [file]'`;
-      break;
-    case 'read':
-      suggestion = `Use 'mcp-cli read <server> <uri>'`;
-      break;
-    default:
-      suggestion = `Run 'mcp-cli --help' for usage examples`;
-  }
-
+export function missingArgumentError(command: string, argument: string, usage?: string): CliError {
   return {
     code: ErrorCode.CLIENT_ERROR,
     type: 'MISSING_ARGUMENT',
     message: `Missing required argument for ${command}: ${argument}`,
-    suggestion,
+    suggestion: usage ? `Usage: mcp ${usage}` : `Run 'mcp ${command} --help' for usage`,
+  };
+}
+
+export function invalidOptionValueError(option: string, value: string, expected: string): CliError {
+  return {
+    code: ErrorCode.CLIENT_ERROR,
+    type: 'INVALID_OPTION_VALUE',
+    message: `Invalid value for ${option}: ${JSON.stringify(value)}`,
+    suggestion: `Expected ${expected}`,
   };
 }
 
 // ============================================================================
-// Subcommand Errors
+// Command Errors
 // ============================================================================
 
 /**
- * Error when user provides ambiguous command like "mcp-cli server tool"
+ * Error when user provides ambiguous command like "mcp server tool"
  */
 export function ambiguousCommandError(
   serverName: string,
@@ -370,60 +440,118 @@ export function ambiguousCommandError(
   hasArgs?: boolean
 ): CliError {
   const cmd = hasArgs
-    ? `mcp-cli call ${serverName} ${toolName} '<json>'`
-    : `mcp-cli call ${serverName} ${toolName}`;
+    ? `mcp call ${serverName} ${toolName} '<json>'`
+    : `mcp call ${serverName} ${toolName}`;
   return {
     code: ErrorCode.CLIENT_ERROR,
     type: 'AMBIGUOUS_COMMAND',
-    message: 'Ambiguous command: did you mean to call a tool or view info?',
-    details: `Received: mcp-cli ${serverName} ${toolName}${hasArgs ? ' ...' : ''}`,
-    suggestion: `Use '${cmd}' to execute, or 'mcp-cli info ${serverName} ${toolName}' to view schema`,
+    message: 'Ambiguous command: did you mean to call a tool or inspect it?',
+    details: `Received: mcp ${serverName} ${toolName}${hasArgs ? ' ...' : ''}`,
+    suggestion: `Use '${cmd}' to execute, or 'mcp inspect ${serverName}/${toolName}' to view its schema`,
   };
 }
 
-/**
- * Error when user uses unknown subcommand with smart suggestions
- */
-export function unknownSubcommandError(subcommand: string): CliError {
-  // Map common aliases to correct subcommands
-  const suggestions: Record<string, string> = {
-    run: 'call',
-    execute: 'call',
-    exec: 'call',
-    invoke: 'call',
-    list: 'info',
-    ls: 'info',
-    get: 'info',
-    show: 'info',
-    describe: 'info',
-    search: 'grep',
-    find: 'grep',
-    query: 'grep',
-  };
+/** Words people (and LLMs) reach for, mapped to the command they meant */
+const COMMAND_ALIASES: Record<string, string> = {
+  execute: 'call',
+  exec: 'call',
+  invoke: 'call',
+  info: 'inspect',
+  get: 'inspect',
+  show: 'inspect',
+  describe: 'inspect',
+  list: 'ls',
+  ps: 'ls',
+  servers: 'ls',
+  find: 'grep',
+  query: 'grep',
+  skills: 'skill ls',
+  read: 'resource cat',
+  cat: 'resource cat',
+  login: 'auth login',
+  logout: 'auth logout',
+};
 
-  const suggested = suggestions[subcommand.toLowerCase()];
-  const validCommands = 'info, grep, call, skills, skill, read, auth';
+/** Levenshtein edit distance */
+export function editDistance(a: string, b: string): number {
+  const row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let diagonal = row[0];
+    row[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const above = row[j];
+      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, diagonal + (a[i - 1] === b[j - 1] ? 0 : 1));
+      diagonal = above;
+    }
+  }
+  return row[b.length];
+}
+
+/**
+ * The closest valid command for a typo or a familiar word: exact aliases first
+ * (`info` → `inspect`), then the nearest command or alias by edit distance
+ * (`inspct` → `inspect`, `infoo` → `info` → `inspect`)
+ */
+export function suggestCommand(input: string, valid: string[]): string | undefined {
+  const word = input.toLowerCase();
+  const targets = new Map<string, string>(valid.map((command) => [command, command]));
+  for (const [alias, target] of Object.entries(COMMAND_ALIASES)) {
+    if (valid.includes(target.split(' ')[0]) && !targets.has(alias)) targets.set(alias, target);
+  }
+
+  const exact = targets.get(word);
+  if (exact && exact !== word) return exact;
+
+  let best: string | undefined;
+  let bestDistance = Infinity;
+  for (const [candidate, target] of targets) {
+    const distance = editDistance(word, candidate);
+    if (distance < bestDistance) {
+      best = target;
+      bestDistance = distance;
+    }
+  }
+  const limit = word.length <= 3 ? 1 : 2;
+  return bestDistance <= limit ? best : undefined;
+}
+
+/**
+ * Error for an unknown command or management verb, suggesting the closest one
+ * @param parent - the management command (e.g. "tool") when `subcommand` is its verb
+ */
+export function unknownSubcommandError(
+  subcommand: string,
+  valid: string[],
+  parent?: string
+): CliError {
+  const suggested = suggestCommand(subcommand, valid);
+  const prefix = parent ? `mcp ${parent}` : 'mcp';
 
   return {
     code: ErrorCode.CLIENT_ERROR,
     type: 'UNKNOWN_SUBCOMMAND',
-    message: `Unknown subcommand: "${subcommand}"`,
-    details: `Valid subcommands: ${validCommands}`,
+    message: `Unknown ${parent ? `${parent} command` : 'command'}: "${subcommand}"`,
+    details: `Valid commands: ${valid.join(', ')}`,
     suggestion: suggested
-      ? `Did you mean 'mcp-cli ${suggested}'?`
-      : `Use 'mcp-cli --help' to see available commands`,
+      ? `Did you mean '${prefix} ${suggested}'?`
+      : `Use '${prefix} --help' to see available commands`,
   };
 }
 
 /**
  * Error when too many positional arguments provided
  */
-export function tooManyArgumentsError(command: string, received: number, max: number): CliError {
+export function tooManyArgumentsError(
+  command: string,
+  received: number,
+  max: number,
+  usage?: string
+): CliError {
   return {
     code: ErrorCode.CLIENT_ERROR,
     type: 'TOO_MANY_ARGUMENTS',
     message: `Too many arguments for ${command}`,
     details: `Received ${received} arguments, maximum is ${max}`,
-    suggestion: `Run 'mcp-cli --help' for correct usage`,
+    suggestion: usage ? `Usage: mcp ${usage}` : `Run 'mcp ${command} --help' for correct usage`,
   };
 }

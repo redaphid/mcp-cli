@@ -1,211 +1,215 @@
-# mcp-cli
+# mcp
 
-A lightweight, Bun-based CLI for interacting with [MCP (Model Context Protocol)](https://modelcontextprotocol.io/) servers.
+A docker-style, Bun-based CLI for [MCP (Model Context Protocol)](https://modelcontextprotocol.io/) servers. It finds the servers Claude Code uses with no config of its own.
 
 ## Features
 
-- 🪶 **Lightweight** - Minimal dependencies, fast startup
-- 📦 **Single Binary** - Compile to standalone executable via `bun build --compile`
-- 🔧 **Shell-Friendly** - JSON output for call, pipes with `jq`, chaining support
-- 🤖 **Agent-Optimized** - Designed for AI coding agents (Gemini CLI, Claude Code, etc.)
-- 🔌 **Universal** - Supports both stdio and HTTP MCP servers
-- 🔐 **OAuth** - Authenticate Streamable HTTP servers with PKCE and loopback callbacks
-- ⚡ **Connection Pooling** - Lazy-spawn daemon keeps connections warm (60s idle timeout)
-- � **Tool Filtering** - Allow/disable specific tools per server via config
-- 📋 **Server Instructions** - Display MCP server instructions in output
-- 📚 **Server Skills** - List and read skills a server publishes (MCP Skills extension), verified against the server's digests
-- �💡 **Actionable Errors** - Structured error messages with available servers and recovery suggestions
-
-![mcp-cli](./comparison.jpeg)
+- **Zero config with Claude Code** - Reads the same MCP servers Claude Code sees from the current directory (user, project and local scopes)
+- **Docker-shaped commands** - `mcp ls`, `mcp tool ls`, `mcp inspect`, `mcp call`, with `-q`, `--format json` and templates
+- **Single binary** - Compile to a standalone executable via `bun build --compile`
+- **Shell-friendly** - Raw text from `call`, JSON from `inspect`, pipes with `jq`
+- **Agent-optimized** - Designed for AI coding agents (Claude Code, Gemini CLI, etc.)
+- **stdio and Streamable HTTP servers**, with OAuth (PKCE, loopback callbacks) for HTTP
+- **Connection pooling** - Lazy-spawn daemon keeps connections warm (60s idle timeout)
+- **Tool filtering** - Allow or disable specific tools per server
+- **Server skills** - List and read skills a server publishes (MCP Skills extension), verified against the server's digests
+- **Actionable errors** - Structured errors with the closest command and recovery suggestions
 
 ## Quick Start
 
 ### 1. Installation
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/w33ble/mcp-cli/main/install.sh | bash
-```
-
-or
+Build the single binary from source (requires [Bun](https://bun.sh/)) and put it on your `PATH`:
 
 ```bash
-# requires bun install
-bun install -g https://github.com/w33ble/mcp-cli
+git clone https://github.com/redaphid/mcp-cli && cd mcp-cli
+bun install
+bun run build                # writes dist/mcp
+cp dist/mcp ~/.local/bin/mcp
 ```
 
-### 2. Create a config file
+This is the recommended install, and the only one supported in folders you have not
+trusted (a fresh clone, an unpacked archive). Bun normally reads a folder's `.env`,
+`bunfig.toml` and `tsconfig.json` before any of our code runs, which would let the folder
+point `mcp` at its own servers, preload its code or swap our imports. The binary bundles
+its imports, and `bun run build` turns off every config file Bun's executables load at
+runtime. [docs/untrusted-folders.md](docs/untrusted-folders.md) lists each input, how it
+is closed, and the test that checks it.
 
-Create `mcp_servers.json` in your current directory or `~/.config/mcp/`:
-
-```json
-{
-  "mcpServers": {
-    "filesystem": {
-      "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]
-    },
-    "deepwiki": {
-      "url": "https://mcp.deepwiki.com/mcp"
-    }
-  }
-}
-```
-
-### 3. Discover available tools
+You can also install the script with Bun, which installs `mcp` (and `mcp-cli` as an alias):
 
 ```bash
-# List all servers and tools
-mcp-cli
+bun install -g https://github.com/redaphid/mcp-cli
+```
 
-# With descriptions
-mcp-cli -d
+> **Warning:** use the script in folders you trust. Its `#!` line
+> (`#!/usr/bin/env -S bun --no-env-file --config=/dev/null --tsconfig-override=/dev/null`)
+> closes every input in [docs/untrusted-folders.md](docs/untrusted-folders.md), and the
+> tests check each one on Linux, but that list was found by trying inputs against the Bun
+> we test with. A newer Bun can read a new file; macOS is not tested; on Windows Bun starts
+> the script through its own shim, which may not pass the flags. `bun src/index.ts`,
+> `bun run dev` and `bunx` pass none of the flags.
+
+### 2. Find your servers
+
+If you use Claude Code, there is nothing to configure:
+
+```bash
+mcp ls
+```
+
+```
+NAME       SCOPE   TRANSPORT   TOOLS   STATUS
+context7   user    http        2       ok
+github     local   stdio       41      ok
+docs       project http        3       auth required
+```
+
+Otherwise, create `~/.config/mcp/mcp_servers.json` (see [Configuration](#configuration)).
+An `mcp_servers.json` in the current folder runs only once approved, like `.mcp.json`, or
+when you name it with `-c`.
+
+### 3. Discover tools
+
+```bash
+mcp tool ls                      # every tool on every server
+mcp tool ls context7             # one server's tools
+mcp grep '*file*'                # search tool names
+mcp inspect filesystem/read_file # input schema as JSON
 ```
 
 ### 4. Call a tool
 
 ```bash
-# View tool schema first
-mcp-cli info filesystem read_file
-
-# Call the tool
-mcp-cli call filesystem read_file '{"path": "./README.md"}'
+mcp call filesystem read_file '{"path": "./README.md"}'
+mcp call filesystem/read_file --arg path=./README.md
+echo '{"path": "./README.md"}' | mcp call filesystem read_file
 ```
 
 ## Usage
 
 ```
-mcp-cli [options]                             List all servers and tools
-mcp-cli [options] info <server>               Show server tools and parameters
-mcp-cli [options] info <server> <tool>        Show tool schema
-mcp-cli [options] grep <pattern>              Search tools by glob pattern
-mcp-cli [options] call <server> <tool>        Call tool (reads JSON from stdin if no args)
-mcp-cli [options] call <server> <tool> <json> Call tool with JSON arguments
-mcp-cli [options] auth login <server>         Start OAuth login for an HTTP server
-mcp-cli [options] auth status <server>        Check stored OAuth credentials
-mcp-cli [options] auth logout <server>        Remove stored OAuth credentials
-mcp-cli [options] skills [server]             List skills published by servers
-mcp-cli [options] skill <server> <name|uri>   Print a skill's SKILL.md (verified)
-mcp-cli [options] skill <server> <name|uri> <file>
-                                              Print a skill file, relative to the skill root
-mcp-cli [options] read <server> <uri>         Print a resource (unverified)
+mcp [OPTIONS] COMMAND
+
+Commands:
+  ls               List servers (alias: server ls, servers)
+  inspect          Show a server or a tool as JSON
+  call             Call a tool (alias: run)
+  grep             Search tool names by glob (alias: search)
+  config           Show where each server comes from and the files searched
+  version          Show version
+  help             Show help for a command
+
+Management Commands:
+  server           ls, inspect
+  tool             ls, inspect
+  skill            ls, cat
+  resource         cat
+  auth             login, logout, status
 ```
 
-**Both formats work:** `info <server> <tool>` or `info <server>/<tool>`
-
-> [!TIP]
-> Add `-d` to any command to include descriptions.
+Run `mcp COMMAND --help` for a command's usage and options.
 
 ### Options
 
-| Option                    | Description               |
-| ------------------------- | ------------------------- |
-| `-h, --help`              | Show help message         |
-| `-v, --version`           | Show version number       |
-| `-d, --with-descriptions` | Include tool descriptions |
-| `-c, --config <path>`     | Path to config file       |
+| Option                | Commands                         | Meaning                                                       |
+| --------------------- | -------------------------------- | ------------------------------------------------------------- |
+| `-c, --config <path>` | all                              | Use only this config file (no Claude Code discovery)          |
+| `-d, --debug`         | all                              | Debug logging to stderr (same as `MCP_DEBUG=1`)               |
+| `-h, --help`          | all                              | Help                                                          |
+| `-v, --version`       | all                              | Version                                                       |
+| `-q, --quiet`         | `ls`, `tool ls`, `grep`          | Names only (`server` or `server/tool`)                        |
+| `--format <fmt>`      | `ls`, `tool ls`, `grep`, inspect | `table` (lists), `json`, or a template such as `'{{.name}}'`  |
+| `-a, --all`           | `ls`                             | Include disabled, unapproved and skipped servers              |
+| `--no-trunc`          | `tool ls`, `grep`                | Don't truncate descriptions                                   |
+| `--arg <key=value>`   | `call`                           | Set one tool argument (repeatable; JSON values parse as JSON) |
+| `--show-secrets`      | `inspect`, `server inspect`      | Show header and env values instead of `<redacted>`            |
+
+Options can go anywhere on the line. `--` ends option parsing.
+
+`--format` templates take docker-style field paths: `{{.name}}`, `{{.config.url}}`,
+`{{.inputSchema.required}}`. A bare path (`name`) works too. Strings print raw;
+other values print as JSON.
 
 ### Output
 
-| Stream     | Content                              |
-| ---------- | ------------------------------------ |
-| **stdout** | Tool results and human-readable info |
-| **stderr** | Errors and diagnostics               |
+| Command                                            | stdout                                           |
+| -------------------------------------------------- | ------------------------------------------------ |
+| `ls`, `tool ls`, `grep`                            | Table (or JSON / template)                       |
+| `inspect`, `config`                                | JSON (`config`: tables unless --format)          |
+| `call`                                             | The tool's text content, raw                     |
+| `skill cat`, `resource cat`                        | Raw file content                                 |
+| `resource ls`, `resource template ls`, `prompt ls` | Table (or JSON / template)                       |
+| `prompt get`                                       | `[role] text` per message (`--format json`: raw) |
+| `complete`                                         | One value per line                               |
+| `resource watch`, `log`                            | One line per notification until Ctrl-C           |
+| `ping`                                             | `pong from <server> in <n> ms`                   |
+| Errors and warnings                                | Always stderr                                    |
 
 ### Commands
 
-#### List Servers
+#### List servers
 
 ```bash
-# Basic listing
-$ mcp-cli
-github
-  • search_repositories
-  • get_file_contents
-  • create_or_update_file
-filesystem
-  • read_file
-  • write_file
-  • list_directory
-
-# With descriptions
-$ mcp-cli --with-descriptions
-github
-  • search_repositories - Search for GitHub repositories
-  • get_file_contents - Get contents of a file or directory
-filesystem
-  • read_file - Read the contents of a file
-  • write_file - Write content to a file
+mcp ls              # enabled servers: NAME, SCOPE, TRANSPORT, TOOLS, STATUS
+mcp ls -a           # also disabled, unapproved (.mcp.json) and skipped servers
+mcp ls -q           # names only, without connecting
+mcp ls --format json
 ```
 
-#### Search Tools
+`ls` connects to every enabled server (in parallel, `MCP_CONCURRENCY`) to count
+its tools. A server that fails shows its error in STATUS; one that needs a login
+shows `auth required` and the `mcp auth login` command on stderr. The exit code
+stays 0.
+
+#### List and search tools
 
 ```bash
-# Find file-related tools across all servers
-$ mcp-cli grep "*file*"
-github/get_file_contents
-github/create_or_update_file
-filesystem/read_file
-filesystem/write_file
-
-# Search with descriptions
-$ mcp-cli grep "*search*" -d
-github/search_repositories - Search for GitHub repositories
+mcp tool ls                  # SERVER, TOOL, DESCRIPTION for every server
+mcp tool ls github notion    # only these servers
+mcp tool ls -q               # server/tool per line
+mcp grep '*file*'            # tool names matching a glob (names only, not servers)
+mcp grep 'read_*' --no-trunc --format json
 ```
 
-#### View Server Details
+#### Inspect a server or tool
 
 ```bash
-$ mcp-cli info github
-Server: github
-Transport: stdio
-Command: npx -y @modelcontextprotocol/server-github
-
-Tools (12):
-  search_repositories
-    Search for GitHub repositories
-    Parameters:
-      • query (string, required) - Search query
-      • page (number, optional) - Page number
-  ...
+mcp inspect github                    # scope, source file, config, status, instructions, tools
+mcp inspect github/search_repos       # one tool: description and input schema
+mcp inspect github search_repos       # same
+mcp inspect github --format '{{.source}}'
 ```
 
-#### View Tool Schema
+Header and env values, URL credentials and query values, and the values of secret-looking
+args (`--token`, `--api-key`, `--password`, `*secret*`, `-k`, `--header`/`-H`, and anything
+after `Authorization:` or `Bearer `) print redacted unless you pass
+`--show-secrets`.
+`mcp server inspect` and `mcp tool inspect` are the same command restricted to one kind of target.
+
+#### Call a tool
 
 ```bash
-# Both formats work:
-$ mcp-cli info github search_repositories
-$ mcp-cli info github/search_repositories
-
-Tool: search_repositories
-Server: github
-
-Description:
-  Search for GitHub repositories
-
-Input Schema:
-  {
-    "type": "object",
-    "properties": {
-      "query": { "type": "string", "description": "Search query" },
-      "page": { "type": "number" }
-    },
-    "required": ["query"]
-  }
+mcp call github search_repos '{"query": "mcp"}'   # inline JSON
+mcp call github/search_repos '{"query": "mcp"}'   # slash form
+mcp run github/search_repos --arg query=mcp       # --arg pairs; 'run' is an alias
+mcp call server tool --arg limit=5 --arg deep=true # values that parse as JSON are JSON
+cat args.json | mcp call server tool              # stdin when piped
+mcp call server tool -                            # read stdin explicitly
 ```
 
-#### Call a Tool
+`--arg` pairs override keys from inline or stdin JSON. With `--arg` and no JSON,
+stdin is not read.
+
+#### Where servers come from
 
 ```bash
-# With inline JSON
-$ mcp-cli call github search_repositories '{"query": "mcp server", "per_page": 5}'
-
-# JSON output is default for call command
-$ mcp-cli call github search_repositories '{"query": "mcp"}' | jq '.content[0].text'
-
-# Read JSON from stdin (no '-' needed!)
-$ echo '{"path": "./README.md"}' | mcp-cli call filesystem read_file
-
+mcp config
+mcp config --format json
 ```
+
+Shows each server's scope, status and source file, servers shadowed by a
+higher-precedence scope, and every file searched.
 
 #### Authenticate an HTTP Server
 
@@ -215,7 +219,7 @@ and npx-based servers are expected to handle their own authentication.
 Start authentication using the configured server name:
 
 ```bash
-mcp-cli auth login notion
+mcp auth login notion
 ```
 
 The CLI prints a temporary loopback OAuth URL to stderr and waits for the
@@ -226,21 +230,21 @@ exits successfully.
 After authenticating, check or use the server:
 
 ```bash
-mcp-cli auth status notion
-mcp-cli info notion
+mcp auth status notion
+mcp inspect notion
 ```
 
 Use the same config option for authentication that you use for other commands:
 
 ```bash
-mcp-cli -c ~/.config/mcp/mcp_servers.json auth login notion
+mcp -c ~/.config/mcp/mcp_servers.json auth login notion
 ```
 
 Credentials are stored in one file per server under `~/.config/mcp/oauth/`,
 encrypted with AES-256-GCM. The files only hold ciphertext; the single master
 key that decrypts them lives in the operating system secure store (macOS
 Keychain, libsecret, Windows Credential Manager), so a Keychain prompt appears
-at most once per `mcp-cli` run instead of once per server; background daemons
+at most once per `mcp` run instead of once per server; background daemons
 receive the key from the command that starts them. Each file records which
 key store holds its key. Systems without a secure store (or with
 `MCP_OAUTH_KEY_STORE=file`) keep the master key in
@@ -258,11 +262,11 @@ source, sign builds with a stable local identity so "Always Allow" sticks:
 ```bash
 bun run sign:setup   # once: creates the "mcp-cli local" code-signing identity
 bun run build
-bun run sign         # signs dist/mcp-cli
+bun run sign         # signs dist/mcp
 
 # Replace the installed binary with a new file; copying over it in place makes
 # macOS kill the new binary on launch (it checks the old signature it cached)
-cp dist/mcp-cli ~/.local/bin/mcp-cli.new && mv ~/.local/bin/mcp-cli.new ~/.local/bin/mcp-cli
+cp dist/mcp ~/.local/bin/mcp.new && mv ~/.local/bin/mcp.new ~/.local/bin/mcp
 ```
 
 The first run of a newly signed binary prompts once more; choose "Always Allow"
@@ -270,35 +274,35 @@ and later signed builds won't ask again. Set
 `MCP_CODESIGN_IDENTITY` to use a different certificate name. To remove the
 identity, delete the "mcp-cli local" certificate and key in Keychain Access.
 
-When a server needs authentication, `mcp-cli` and `mcp-cli grep` still list
-tools from every other server and show an `auth required` hint for the
-unauthenticated one. `call` and `info` exit with code 4.
+When a server needs authentication, `mcp ls`, `mcp tool ls` and `mcp grep` still list
+the other servers and exit 0; `ls` shows `auth required` in STATUS and prints the
+`mcp auth login <server>` command. `call` and `inspect` on that server exit 4.
 
 #### Read Server Skills
 
 Servers that implement the MCP Skills extension
 ([SEP-2640](https://modelcontextprotocol.io/seps/2640-skills-extension))
-publish skills as resources. `mcp-cli` and `mcp-cli info <server>` show a
-`Skills: N` line for those servers, and `mcp-cli` reads skills the same way an
+publish skills as resources. `mcp inspect <server>` shows a `skillCount` for
+those servers, and `mcp` reads skills the same way an
 agent reads local `SKILL.md` files:
 
 ```bash
 # Skills from every server that publishes them
-$ mcp-cli skills
+$ mcp skill ls
 docs
   • deploy - How to deploy the docs site
     skill://deploy/SKILL.md
 
 # One server, with file count and size
-$ mcp-cli skills docs
+$ mcp skill ls docs
 docs
   • deploy - How to deploy the docs site
     skill://deploy/SKILL.md (3 files, 4.2 KB)
 
 # SKILL.md by name or URI, then a supporting file relative to the skill root
-$ mcp-cli skill docs deploy
-$ mcp-cli skill docs skill://deploy/SKILL.md
-$ mcp-cli skill docs deploy references/setup.md
+$ mcp skill cat docs deploy
+$ mcp skill cat docs skill://deploy/SKILL.md
+$ mcp skill cat docs deploy references/setup.md
 ```
 
 `skill` checks each file against the server's skill entry: size, sha256 digest,
@@ -309,8 +313,63 @@ stderr. A name shared by several skills fails with `AMBIGUOUS_SKILL`; use the
 URI. Listings may be partial, so a skill missing from `skills` can still be
 read by its `SKILL.md` URI.
 
-`read <server> <uri>` prints any resource as-is, without verification, on any
-server.
+`resource cat <server> <uri>` prints any resource as-is, without verification, on any
+server; `-o <file>` writes it to a file instead, blobs base64-decoded.
+
+#### Resources, Prompts, Completion, Logging and Ping
+
+Every server primitive beyond tools has a command. Each checks the capability
+the server declared before it sends anything, and says so plainly when it is
+missing (`CAPABILITY_NOT_ADVERTISED`, exit 1). Lists walk every page by the
+server's opaque `nextCursor`. A server error keeps its JSON-RPC code (exit 2).
+
+```bash
+$ mcp resource ls draw                         # resources/list (needs `resources`)
+URI                       NAME        MIME            SIZE     DESCRIPTION
+skill://draw/SKILL.md     SKILL.md    text/markdown   12.1 KB
+...
+$ mcp resource template ls draw                # resources/templates/list
+$ mcp resource cat draw skill://draw/SKILL.md
+$ mcp resource cat srv img://logo.png -o logo.png
+$ mcp resource watch draw draw://boards/x/inbox   # one line per update, Ctrl-C to stop
+
+$ mcp prompt ls srv                            # prompts/list; * marks a required argument
+NAME     ARGUMENTS      DESCRIPTION
+review   lang*, style   Review code in a language
+$ mcp prompt get srv review lang=ts            # prompts/get; arguments are strings
+[user] Review this ts code
+$ mcp prompt get srv/review --arg lang=ts --format json
+
+$ mcp complete srv review lang t               # completion/complete (needs `completions`)
+ts
+tsx
+$ mcp complete srv 'file:///{path}' path src/  # a URI template completes a variable
+$ mcp complete srv review style '' --arg lang=ts   # --arg pairs are context.arguments
+
+$ mcp log srv debug                            # logging/setLevel, then notifications/message
+$ mcp ping draw                                # one timed request
+pong from draw in 98 ms
+```
+
+`complete` treats a target containing `://` or a `{variable}` as a resource
+template (`ref/resource`) and anything else as a prompt name (`ref/prompt`).
+`resource watch` and `log` keep their own connection (never the daemon) so that
+notifications reach them; the first Ctrl-C unsubscribes and exits 0.
+
+**Protocol eras.** `mcp` connects with the `initialize` handshake (revision
+2025-11-25, the legacy era) unless `MCP_PROTOCOL` says otherwise: `auto` probes
+`server/discover` and falls back to legacy, and a revision such as `2026-07-28`
+requires it. `mcp server inspect <server>` shows the `era` and `protocolVersion`
+in use. Revision 2026-07-28 removed three methods, and the commands follow the
+negotiated revision:
+
+| Command          | Legacy (2025-11-25)                                   | Modern (2026-07-28)                                                                                                     |
+| ---------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `ping`           | `ping`                                                | `server/discover`, timed, and says so (there is no `ping`)                                                              |
+| `resource watch` | `resources/subscribe`, then `resources/unsubscribe`   | `subscriptions/listen` with `resourceSubscriptions`; warns about URIs the acknowledgement left out; cancelled on Ctrl-C |
+| `log`            | `logging/setLevel`, then each `notifications/message` | Refused: a server logs only inside a request whose `_meta` sets `io.modelcontextprotocol/logLevel`                      |
+
+A missing resource is `-32002` from a legacy server and `-32602` from a modern one.
 
 #### Complex Commands
 
@@ -318,15 +377,15 @@ For JSON arguments containing single quotes, special characters, or long text, u
 
 ```bash
 # Using a heredoc (no '-' needed with call subcommand)
-mcp-cli call server tool <<EOF
+mcp call server tool <<EOF
 {"content": "Text with 'single quotes' and \"double quotes\""}
 EOF
 
 # From a file
-cat args.json | mcp-cli call server tool
+cat args.json | mcp call server tool
 
 # Using jq to build complex JSON
-jq -n '{query: "mcp", filters: ["active", "starred"]}' | mcp-cli call github search
+jq -n '{query: "mcp", filters: ["active", "starred"]}' | mcp call github search
 ```
 
 **Why stdin?** Shell interpretation of `{}`, quotes, and special characters requires careful escaping. Stdin bypasses shell parsing entirely.
@@ -337,33 +396,33 @@ Chain multiple MCP calls together using pipes and shell tools:
 
 ```bash
 # 1. Search and read: Find files matching pattern, then read the first one
-mcp-cli call filesystem search_files '{"path": "src/", "pattern": "*.ts"}' \
+mcp call filesystem search_files '{"path": "src/", "pattern": "*.ts"}' \
   | jq -r '.content[0].text | split("\n")[0]' \
-  | xargs -I {} mcp-cli call filesystem read_file '{"path": "{}"}'
+  | xargs -I {} mcp call filesystem read_file '{"path": "{}"}'
 
 # 2. Process multiple results: Read all matching files
-mcp-cli call filesystem search_files '{"path": ".", "pattern": "*.md"}' \
+mcp call filesystem search_files '{"path": ".", "pattern": "*.md"}' \
   | jq -r '.content[0].text | split("\n")[]' \
   | while read file; do
       echo "=== $file ==="
-      mcp-cli call filesystem read_file "{\"path\": \"$file\"}" | jq -r '.content[0].text'
+      mcp call filesystem read_file "{\"path\": \"$file\"}" | jq -r '.content[0].text'
     done
 
 # 3. Extract and transform: Get repo info, extract URLs
-mcp-cli call github search_repositories '{"query": "mcp server", "per_page": 5}' \
+mcp call github search_repositories '{"query": "mcp server", "per_page": 5}' \
   | jq -r '.content[0].text | fromjson | .items[].html_url'
 
 # 4. Conditional execution: Check file exists before reading
-mcp-cli call filesystem list_directory '{"path": "."}' \
+mcp call filesystem list_directory '{"path": "."}' \
   | jq -e '.content[0].text | contains("README.md")' \
-  && mcp-cli call filesystem read_file '{"path": "./README.md"}'
+  && mcp call filesystem read_file '{"path": "./README.md"}'
 
 # 5. Save output to file
-mcp-cli call github get_file_contents '{"owner": "user", "repo": "project", "path": "src/main.ts"}' \
+mcp call github get_file_contents '{"owner": "user", "repo": "project", "path": "src/main.ts"}' \
   | jq -r '.content[0].text' > main.ts
 
 # 6. Error handling in scripts
-if result=$(mcp-cli call filesystem read_file '{"path": "./config.json"}' 2>/dev/null); then
+if result=$(mcp call filesystem read_file '{"path": "./config.json"}' 2>/dev/null); then
   echo "$result" | jq '.content[0].text | fromjson'
 else
   echo "File not found, using defaults"
@@ -371,8 +430,8 @@ fi
 
 # 7. Aggregate results from multiple servers
 {
-  mcp-cli call github search_repositories '{"query": "mcp", "per_page": 3}'
-  mcp-cli call filesystem list_directory '{"path": "./src"}'
+  mcp call github search_repositories '{"query": "mcp", "per_page": 3}'
+  mcp call filesystem list_directory '{"path": "./src"}'
 } | jq -s '.'
 ```
 
@@ -434,7 +493,7 @@ Restrict which tools are available from a server using `allowedTools` and `disab
 - `allowedTools`: Only tools matching these patterns are available (supports glob: `*`, `?`)
 - `disabledTools`: Tools matching these patterns are excluded
 - **`disabledTools` takes precedence** over `allowedTools`
-- Filtering applies globally to all CLI operations (info, grep, call)
+- Filtering applies globally to all CLI operations (ls, tool ls, inspect, grep, call)
 
 **Examples:**
 
@@ -466,41 +525,101 @@ config. Useful for OAuth servers you don't want to keep logged in to:
 }
 ```
 
-Disabled servers are skipped by `mcp-cli` and `grep`; `info`, `call`, and `auth`
+Disabled servers are skipped by `ls`, `tool ls` and `grep` (`ls -a` shows them); `inspect` shows them; `call` and `auth`
 fail with `SERVER_DISABLED`. Omit the field or set it to `true` to re-enable.
 
 ### Config Resolution
 
-The CLI searches for configuration in this order:
+With `-c/--config <path>` or `MCP_CONFIG_PATH`, only that file is used, and a missing
+`${VAR}` in it is an error (unless `MCP_STRICT_ENV=false`).
 
-1. `-c/--config` command line argument
-2. `MCP_CONFIG_PATH` environment variable
-3. `./mcp_servers.json` (current directory)
-4. `~/.mcp_servers.json`
-5. `~/.config/mcp/mcp_servers.json`
+Otherwise `mcp` merges these sources. On a name clash the first wins, mirroring Claude Code:
 
-An existing local `./mcp_servers.json` takes precedence over the home config.
+| Scope     | Source                                                                                     |
+| --------- | ------------------------------------------------------------------------------------------ |
+| `local`   | `~/.claude.json` → `projects[<cwd or nearest ancestor>].mcpServers`                        |
+| `project` | `.mcp.json` in the current directory and each parent up to the git root (nearer wins)      |
+| `user`    | `~/.claude.json` → top-level `mcpServers`                                                  |
+| `file`    | The first of `./mcp_servers.json`, `~/.mcp_servers.json`, `~/.config/mcp/mcp_servers.json` |
+
+- Claude Code entries are `{ "type": "stdio", "command", "args", "env" }` or
+  `{ "type": "http", "url", "headers" }`. `"type": "sse"` servers are skipped: use a
+  streamable HTTP URL instead.
+- `.mcp.json` servers start only when Claude Code would start them: approved by
+  `enableAllProjectMcpServers` or `enabledMcpjsonServers` in `~/.claude/settings.json` or
+  the `~/.claude.json` project entry. A repo's own `.claude/settings.json` and
+  `.claude/settings.local.json` count only once you have accepted Claude Code's trust dialog
+  for that repository: `projects["<git root>"].hasTrustDialogAccepted` in `~/.claude.json`
+  (the folder itself outside a repository). As in Claude Code, trusting a parent folder
+  does not count, so a repo cloned under a trusted folder cannot approve its own commands.
+  Others show as `unapproved` in `mcp ls -a`; `disabledMcpjsonServers` marks them
+  `disabled`.
+- A linked worktree uses its main checkout's trust only when its `.git` is a regular file
+  (not a symlink), the admin dir it names is `<main>/.git/worktrees/<name>`, and that admin
+  dir's `gitdir` record, which lives in the main repository, names this very folder. Any
+  other `.git` (a symlink to a real worktree's `.git`, a hand-made file, a symlinked admin
+  dir) is keyed on the folder itself, so it borrows no trust. Known limit, as in git: after
+  `rm -rf` of a worktree (without `git worktree remove`), a folder recreated at that exact
+  path counts as the worktree until `git worktree prune`.
+- `./mcp_servers.json` (in the current folder) is gated exactly like `.mcp.json`: its
+  servers run only when approved by the same settings, under the same trust rule, and
+  `disabledMcpjsonServers` disables them. Otherwise they show as `unapproved`. A folder can
+  arrive in a clone, an archive or a sync, so its config must not start commands or send
+  `${VAR}` headers on its own. This includes this repository's own committed
+  `mcp_servers.json`: in a fresh clone, approve it or run `mcp -c mcp_servers.json ...`. With
+  `MCP_NO_CLAUDE=1` there is no approval, so it stays `unapproved`. `~/.mcp_servers.json`,
+  `~/.config/mcp/mcp_servers.json` and a file named with `-c`/`MCP_CONFIG_PATH` are your own
+  choice and are never gated.
+- The variables that choose config (`MCP_CONFIG_PATH`, `MCP_CLAUDE_CONFIG`,
+  `CLAUDE_CONFIG_DIR`) are read from your environment only: the binary and the installed
+  script do not load the current folder's `.env` (see [Installation](#1-installation) for
+  the ways of starting `mcp` that do).
+- A server name may not contain `/`, `\` or control characters (names become daemon socket
+  file names); a discovered one is `skipped`, and `-c` refuses the file.
+- An entry that cannot run (`unapproved`, `skipped`) never hides a working lower-scope
+  server of the same name; `mcp ls -a` and `mcp config` show it as shadowed.
+- Local scope uses the `~/.claude.json` project entry for the current directory, else the
+  nearest parent up to the git root, never above it.
+- A project entry's `disabledMcpServers` (Claude Code's `/mcp` disable) disables those servers.
+- `${VAR}` and `${VAR:-default}` expand in every source; the default applies only when
+  `VAR` is unset (an empty value counts as set, as in Claude Code). A discovered server with a
+  missing variable is `skipped`; the rest still load. A missing or malformed
+  `~/.claude.json` is ignored.
+- `CLAUDE_CONFIG_DIR` moves Claude Code's config as it does for Claude Code
+  (`$CLAUDE_CONFIG_DIR/.claude.json`, `$CLAUDE_CONFIG_DIR/settings.json`).
+  `MCP_CLAUDE_CONFIG` names a claude.json file directly; `MCP_NO_CLAUDE=1` turns discovery off.
+- OAuth credentials and HTTP daemons are keyed by the file a server came from, its name and
+  URL. A stdio daemon is per working directory and runs its server there, so relative args
+  such as `server-filesystem .` resolve where you ran `mcp`.
+- A stdio server's stderr is shown only with `-d`; it is kept for error messages.
+
+Run `mcp config` to see every server's scope and source and the files searched.
 
 ### Environment Variables
 
-| Variable              | Description                                          | Default               |
-| --------------------- | ---------------------------------------------------- | --------------------- |
-| `MCP_CONFIG_PATH`     | Path to config file                                  | (none)                |
-| `MCP_DEBUG`           | Enable debug output                                  | `false`               |
-| `NO_COLOR`            | Disable colored output                               | (unset)               |
-| `MCP_TIMEOUT`         | Request timeout (seconds)                            | `1800` (30 min)       |
-| `MCP_CONCURRENCY`     | Servers processed in parallel (not a limit on total) | `5`                   |
-| `MCP_MAX_RETRIES`     | Retry attempts for transient errors (0 = disable)    | `3`                   |
-| `MCP_RETRY_DELAY`     | Base retry delay (milliseconds)                      | `1000`                |
-| `MCP_STRICT_ENV`      | Error on missing `${VAR}` in config                  | `true`                |
-| `MCP_NO_DAEMON`       | Disable connection caching (force fresh connections) | `false`               |
-| `MCP_DAEMON_TIMEOUT`  | Idle timeout for cached connections (seconds)        | `60`                  |
-| `MCP_OAUTH_KEY_STORE` | Where the OAuth master key lives: `os` or `file`     | `os` if available     |
-| `MCP_OAUTH_DIR`       | Directory for encrypted OAuth credential files       | `~/.config/mcp/oauth` |
+| Variable              | Description                                                                   | Default                        |
+| --------------------- | ----------------------------------------------------------------------------- | ------------------------------ |
+| `MCP_CONFIG_PATH`     | Use only this config file (like `-c`)                                         | (none)                         |
+| `MCP_NO_CLAUDE`       | `1` disables Claude Code config discovery                                     | (unset)                        |
+| `CLAUDE_CONFIG_DIR`   | Claude Code config dir (`.claude.json`, settings)                             | `~/.claude`, `~`               |
+| `MCP_CLAUDE_CONFIG`   | Path of the claude.json file to read                                          | `~/.claude.json`               |
+| `MCP_DEBUG`           | Enable debug output                                                           | `false`                        |
+| `NO_COLOR`            | Disable colored output                                                        | (unset)                        |
+| `MCP_TIMEOUT`         | Request timeout (seconds)                                                     | `1800` (30 min)                |
+| `MCP_CONNECT_TIMEOUT` | Connect timeout (seconds), capped by `MCP_TIMEOUT`                            | `30` HTTP, `MCP_TIMEOUT` stdio |
+| `MCP_CONCURRENCY`     | Servers processed in parallel (not a limit on total)                          | `5`                            |
+| `MCP_MAX_RETRIES`     | Retry attempts for transient errors (0 = disable)                             | `3`                            |
+| `MCP_RETRY_DELAY`     | Base retry delay (milliseconds)                                               | `1000`                         |
+| `MCP_STRICT_ENV`      | Error on missing `${VAR}` in a `-c` config                                    | `true`                         |
+| `MCP_NO_DAEMON`       | Disable connection caching (force fresh connections)                          | `false`                        |
+| `MCP_PROTOCOL`        | `legacy`, `auto`, or a revision (`2026-07-28`); not `legacy` skips the daemon | `legacy`                       |
+| `MCP_DAEMON_TIMEOUT`  | Idle timeout for cached connections (seconds)                                 | `60`                           |
+| `MCP_OAUTH_KEY_STORE` | Where the OAuth master key lives: `os` or `file`                              | `os` if available              |
+| `MCP_OAUTH_DIR`       | Directory for encrypted OAuth credential files                                | `~/.config/mcp/oauth`          |
 
 ## Using with AI Agents
 
-`mcp-cli` is designed to give AI coding agents access to MCP (Model Context Protocol) servers. MCP enables AI models to interact with external tools, APIs, and data sources through a standardized protocol.
+`mcp` is designed to give AI coding agents access to MCP (Model Context Protocol) servers. MCP enables AI models to interact with external tools, APIs, and data sources through a standardized protocol.
 
 ### Why MCP + CLI?
 
@@ -515,56 +634,32 @@ Traditional MCP integration loads full tool schemas into the AI's context window
 
 Add this to your AI agent's system prompt for direct CLI access:
 
-````xml
+````markdown
 ## MCP Servers
 
-You have access to MCP servers via the `mcp-cli` CLI.
-
-Commands:
+You have access to MCP servers via the `mcp` CLI.
 
 ```bash
-mcp-cli info                        # List all servers
-mcp-cli info <server>               # Show server tools
-mcp-cli info <server> <tool>        # Get tool schema
-mcp-cli grep "<pattern>"            # Search tools
-mcp-cli call <server> <tool>        # Call tool (stdin auto-detected)
-mcp-cli call <server> <tool> '{}'   # Call with JSON args
-mcp-cli auth login <server>         # Start OAuth login when required
-mcp-cli skills [server]             # List skills servers publish
-mcp-cli skill <server> <name> [file] # Read a skill's SKILL.md or one of its files
+mcp ls                                  # Servers: scope, transport, tool count, status
+mcp tool ls [server]                    # Tools with descriptions
+mcp grep "<pattern>"                    # Search tool names
+mcp inspect <server>/<tool>             # Tool schema as JSON
+mcp call <server> <tool> '{...}'         # Call with JSON args (or pipe JSON on stdin)
+mcp call <server>/<tool> --arg k=v      # Call with key=value args
+mcp auth login <server>                 # Start OAuth login when required
+mcp skill ls [server]                   # Skills servers publish
+mcp skill cat <server> <name> [file]    # Read a skill file
 ```
 
-**Both formats work:** `info <server> <tool>` or `info <server>/<tool>`
+Workflow: `mcp tool ls` or `mcp grep` to find a tool, `mcp inspect server/tool` for its
+schema, then `mcp call`. If a server shows `auth required`, run `mcp auth login <server>`,
+show the printed URL to the user, and wait for them to authenticate.
 
-Workflow:
-
-1. **Discover**: `mcp-cli info` to see available servers
-2. **Inspect**: `mcp-cli info <server> <tool>` to get the schema
-3. **Authenticate when required**: run `mcp-cli auth login <server>`, show the printed URL to the user, and wait for them to authenticate
-4. **Execute**: `mcp-cli call <server> <tool> '{}'` with arguments
-
-### Examples
-
-```bash
-# Call with inline JSON
-mcp-cli call github search_repositories '{"query": "mcp server"}'
-
-# Pipe from stdin (no '-' needed)
-echo '{"path": "./file"}' | mcp-cli call filesystem read_file
-
-# Heredoc for complex JSON
-mcp-cli call server tool <<EOF
-{"content": "Text with 'quotes'"}
-EOF
-```
-
-### Common Errors
-
-| Wrong | Error | Fix |
-|-------|-------|-----|
-| `mcp-cli server tool` | AMBIGUOUS | Use `call server tool` |
-| `mcp-cli run server tool` | UNKNOWN_SUBCOMMAND | Use `call` |
-| `mcp-cli list` | UNKNOWN_SUBCOMMAND | Use `info` |
+| Wrong                  | Error              | Fix                    |
+| ---------------------- | ------------------ | ---------------------- |
+| `mcp server tool`      | AMBIGUOUS_COMMAND  | `mcp call server tool` |
+| `mcp exec server tool` | UNKNOWN_SUBCOMMAND | `mcp call`             |
+| `mcp info server`      | UNKNOWN_SUBCOMMAND | `mcp inspect server`   |
 ````
 
 ### Option 2: Agents Skill
@@ -582,7 +677,7 @@ By default, the CLI uses **lazy-spawn connection pooling** to avoid repeated MCP
 ```
 ┌────────────────────────────────────────────────────────────────────┐
 │                        First CLI Call                              │
-│   $ mcp-cli info server                                            │
+│   $ mcp inspect server                                             │
 └────────────────────────────────────────────────────────────────────┘
                                │
                                ▼
@@ -616,9 +711,9 @@ By default, the CLI uses **lazy-spawn connection pooling** to avoid repeated MCP
 **Control via environment:**
 
 ```bash
-MCP_NO_DAEMON=1 mcp-cli info      # Force fresh connection
-MCP_DAEMON_TIMEOUT=120 mcp-cli    # 2 minute idle timeout
-MCP_DEBUG=1 mcp-cli info          # See daemon debug output
+MCP_NO_DAEMON=1 mcp ls           # Force fresh connections
+MCP_DAEMON_TIMEOUT=120 mcp ls    # 2 minute idle timeout
+mcp -d inspect github            # See daemon debug output
 ```
 
 ### Connection Model (Direct)
@@ -634,7 +729,7 @@ When daemon is disabled (`MCP_NO_DAEMON=1`), the CLI uses a **lazy, on-demand co
               │                 │                 │
               ▼                 ▼                 ▼
     ┌─────────────────┐ ┌─────────────────┐ ┌─────────────────┐
-    │   mcp-cli info  │ │ mcp-cli grep    │ │ mcp-cli call    │
+    │   mcp ls      │ │ mcp grep        │ │ mcp call        │
     │   (list all)    │ │   "*pattern*"   │ │  server tool {} │
     └─────────────────┘ └─────────────────┘ └─────────────────┘
               │                 │                 │
@@ -655,13 +750,13 @@ When daemon is disabled (`MCP_NO_DAEMON=1`), the CLI uses a **lazy, on-demand co
 
 **When are servers connected?**
 
-| Command                             | Servers Connected         |
-| ----------------------------------- | ------------------------- |
-| `mcp-cli info`                      | All N servers in parallel |
-| `mcp-cli grep "*pattern*"`          | All N servers in parallel |
-| `mcp-cli info <server>`             | Only the specified server |
-| `mcp-cli info <server> <tool>`      | Only the specified server |
-| `mcp-cli call <server> <tool> '{}'` | Only the specified server |
+| Command                         | Servers Connected         |
+| ------------------------------- | ------------------------- |
+| `mcp ls`, `mcp tool ls`         | All N servers in parallel |
+| `mcp grep "*pattern*"`          | All N servers in parallel |
+| `mcp inspect <server>`          | Only the specified server |
+| `mcp inspect <server>/<tool>`   | Only the specified server |
+| `mcp call <server> <tool> '{}'` | Only the specified server |
 
 ### Error Handling & Retry
 
@@ -687,7 +782,7 @@ The CLI includes **automatic retry with exponential backoff** for transient fail
 ### Setup
 
 ```bash
-bun install https://github.com/w33ble/mcp-cli
+bun install https://github.com/redaphid/mcp-cli
 ```
 
 ### Commands
@@ -729,13 +824,13 @@ Test the CLI locally without compiling by using `bun link`:
 # Link the package globally (run once)
 bun link
 
-# Now you can use 'mcp-cli' anywhere
-mcp-cli --help
-mcp-cli call filesystem read_file '{"path": "./README.md"}'
+# Now you can use 'mcp' anywhere
+mcp --help
+mcp call filesystem read_file '{"path": "./README.md"}'
 
 # Or run directly during development
 bun run dev --help
-bun run dev info filesystem
+bun run dev inspect filesystem
 ```
 
 To unlink when done:
@@ -757,21 +852,21 @@ Releases are automated via GitHub Actions. Use the release script:
 All errors include actionable recovery suggestions, optimized for both humans and AI agents:
 
 ```
-Error [AMBIGUOUS_COMMAND]: Ambiguous command: did you mean to call a tool or view info?
-  Details: Received: mcp-cli filesystem read_file
-  Suggestion: Use 'mcp-cli call filesystem read_file' to execute, or 'mcp-cli info filesystem read_file' to view schema
+Error [AMBIGUOUS_COMMAND]: Ambiguous command: did you mean to call a tool or inspect it?
+  Details: Received: mcp filesystem read_file
+  Suggestion: Use 'mcp call filesystem read_file' to execute, or 'mcp inspect filesystem/read_file' to view its schema
 
-Error [UNKNOWN_SUBCOMMAND]: Unknown subcommand: "run"
-  Details: Valid subcommands: info, grep, call
-  Suggestion: Did you mean 'mcp-cli call'?
+Error [UNKNOWN_SUBCOMMAND]: Unknown command: "exec"
+  Details: Valid commands: server, tool, skill, resource, auth, ls, servers, tools, inspect, call, run, grep, search, config, version, help
+  Suggestion: Did you mean 'mcp call'?
 
 Error [SERVER_NOT_FOUND]: Server "github" not found in config
   Details: Available servers: filesystem, sqlite
-  Suggestion: Use one of: mcp-cli info filesystem, mcp-cli info sqlite
+  Suggestion: Use one of: mcp inspect filesystem, mcp inspect sqlite
 
 Error [TOOL_NOT_FOUND]: Tool "search" not found in server "filesystem"
   Details: Available tools: read_file, write_file, list_directory (+5 more)
-  Suggestion: Run 'mcp-cli info filesystem' to see all available tools
+  Suggestion: Run 'mcp tool ls filesystem' to see all available tools
 
 Error [INVALID_JSON_ARGUMENTS]: Invalid JSON in tool arguments
   Details: Parse error: Unexpected identifier "test"

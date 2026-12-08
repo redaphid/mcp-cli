@@ -1,36 +1,10 @@
 /**
- * Grep command - Search tools by pattern
+ * `mcp grep <pattern>`: search tool names across servers
  */
 
-import {
-  type McpConnection,
-  type ToolInfo,
-  debug,
-  getConcurrencyLimit,
-  getConnection,
-  safeClose,
-} from '../client.js';
-import { processWithConcurrency } from '../concurrency.js';
-import { type McpServersConfig, getServerConfig, listServerNames, loadConfig } from '../config.js';
-import { ErrorCode } from '../errors.js';
-import { formatSearchResults } from '../output.js';
-
-export interface GrepOptions {
-  pattern: string;
-  configPath?: string;
-}
-
-interface SearchResult {
-  server: string;
-  tool: ToolInfo;
-}
-
-interface ServerSearchResult {
-  serverName: string;
-  results: SearchResult[];
-  error?: string;
-  errorCode?: ErrorCode;
-}
+import { listServerNames } from '../config.js';
+import { type CommandOptions, loadConfigOrExit, probeServers, warnFailedProbes } from './shared.js';
+import { printToolRows, toolRows } from './tools.js';
 
 /**
  * Convert glob pattern to regex
@@ -78,112 +52,23 @@ export function globToRegex(pattern: string): RegExp {
   return new RegExp(`^${escaped}$`, 'i');
 }
 
-/**
- * Search tools in a single server (uses daemon if enabled)
- */
-async function searchServerTools(
-  serverName: string,
-  config: McpServersConfig,
-  pattern: RegExp
-): Promise<ServerSearchResult> {
-  let connection: McpConnection | null = null;
-  try {
-    const serverConfig = getServerConfig(config, serverName);
-    connection = await getConnection(serverName, serverConfig, config.configPath);
+export async function grepCommand(pattern: string, options: CommandOptions): Promise<void> {
+  const config = await loadConfigOrExit(options.configPath);
+  const regex = globToRegex(pattern);
 
-    const tools = await connection.listTools();
-    const results: SearchResult[] = [];
+  const probes = await probeServers(config, listServerNames(config));
+  warnFailedProbes(probes);
 
-    for (const tool of tools) {
-      // Match against tool name only (not server name or description)
-      if (pattern.test(tool.name)) {
-        results.push({ server: serverName, tool });
-      }
-    }
+  // Match against tool name only (not server name or description)
+  const rows = toolRows(probes).filter((row) => regex.test(row.name));
 
-    debug(`${serverName}: found ${results.length} matches`);
-    return { serverName, results };
-  } catch (error) {
-    const errorMsg = (error as Error).message;
-    debug(`${serverName}: connection failed - ${errorMsg}`);
-    return {
-      serverName,
-      results: [],
-      error: errorMsg,
-      errorCode: (error as { code?: ErrorCode }).code,
-    };
-  } finally {
-    if (connection) {
-      await safeClose(connection.close);
-    }
-  }
-}
-
-/**
- * Execute the grep command
- */
-export async function grepCommand(options: GrepOptions): Promise<void> {
-  let config: McpServersConfig;
-
-  try {
-    config = await loadConfig(options.configPath);
-  } catch (error) {
-    console.error((error as Error).message);
-    process.exit(ErrorCode.CLIENT_ERROR);
-  }
-
-  const pattern = globToRegex(options.pattern);
-  const serverNames = listServerNames(config);
-
-  if (serverNames.length === 0) {
-    console.error('Warning: No enabled servers configured. Add servers to mcp_servers.json');
-    return;
-  }
-
-  const concurrencyLimit = getConcurrencyLimit();
-
-  debug(
-    `Searching ${serverNames.length} servers for pattern "${options.pattern}" (concurrency: ${concurrencyLimit})`
-  );
-
-  // Process servers in parallel with concurrency limit
-  const serverResults = await processWithConcurrency(
-    serverNames,
-    (serverName) => searchServerTools(serverName, config, pattern),
-    concurrencyLimit
-  );
-
-  const allResults: SearchResult[] = [];
-  const failedServers: string[] = [];
-  const authServers: string[] = [];
-
-  for (const result of serverResults) {
-    allResults.push(...result.results);
-    if (result.error) {
-      failedServers.push(result.serverName);
-    }
-    if (result.errorCode === ErrorCode.AUTH_ERROR) authServers.push(result.serverName);
-  }
-
-  // Show failed servers warning
-  if (failedServers.length > 0) {
-    console.error(
-      `Warning: ${failedServers.length} server(s) failed to connect: ${failedServers.join(', ')}`
-    );
-  }
-
-  for (const serverName of authServers) {
-    console.error(`  Run 'mcp-cli auth login ${serverName}' to authenticate`);
-  }
-
-  if (allResults.length === 0) {
-    console.log(`No tools found matching "${options.pattern}"`);
+  if (rows.length === 0 && !options.format && !options.quiet) {
+    console.log(`No tools found matching "${pattern}"`);
     console.log('  Tip: Pattern matches tool names only (not server names)');
     console.log(`  Tip: Use '*' for wildcards, e.g. '*file*' or 'read_*'`);
-    console.log(`  Tip: Run 'mcp-cli' to list all available tools`);
+    console.log(`  Tip: Run 'mcp tool ls' to list all available tools`);
     return;
   }
 
-  // Human-readable output
-  console.log(formatSearchResults(allResults));
+  printToolRows(rows, options);
 }

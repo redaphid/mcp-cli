@@ -3,6 +3,8 @@
  * MCP Skills extension (SEP-2640), plus unverified raw resource reads
  */
 
+import { writeFile } from 'node:fs/promises';
+
 import {
   type McpConnection,
   debug,
@@ -15,6 +17,7 @@ import {
   type McpServersConfig,
   type ServerConfig,
   getServerConfig,
+  getServerSourcePath,
   listServerNames,
   loadConfig,
 } from '../config.js';
@@ -53,10 +56,12 @@ export interface SkillOptions {
   configPath?: string;
 }
 
-export interface ReadOptions {
+export interface ResourceCatOptions {
   server: string;
   uri: string;
   configPath?: string;
+  /** Write the decoded contents to this file instead of stdout */
+  output?: string;
 }
 
 /** JSON-RPC invalid params: what skills/get returns for an unknown URI */
@@ -112,7 +117,11 @@ async function withServer<T>(
 
   let connection: McpConnection;
   try {
-    connection = await getConnection(serverName, serverConfig, config.configPath);
+    connection = await getConnection(
+      serverName,
+      serverConfig,
+      getServerSourcePath(config, serverName)
+    );
   } catch (error) {
     if (isAuthError(error)) {
       console.error((error as Error).message);
@@ -138,7 +147,16 @@ async function withServer<T>(
     console.error((failure as Error).message);
     process.exit(ErrorCode.AUTH_ERROR);
   }
-  exitWith(onError((failure as Error).message));
+  exitWith(onError(withRpcCode(failure)));
+}
+
+/** The error message, prefixed with its JSON-RPC code when the server sent one */
+function withRpcCode(error: unknown): string {
+  const message = (error as Error).message;
+  const code = errorCode(error);
+  return typeof code === 'number' && !message.includes(String(code))
+    ? `JSON-RPC error ${code}: ${message}`
+    : message;
 }
 
 function warnInvalidEntries(serverName: string, catalog: SkillCatalog): void {
@@ -204,7 +222,7 @@ async function resolveSkill(
 }
 
 /**
- * `skills [server]`: list skills from one server, or from every server that advertises them
+ * `skill ls [server]`: list skills from one server, or from every server that advertises them
  */
 export async function skillsCommand(options: SkillsOptions): Promise<void> {
   if (options.server) {
@@ -234,7 +252,11 @@ export async function skillsCommand(options: SkillsOptions): Promise<void> {
     async (name) => {
       let connection: McpConnection | undefined;
       try {
-        connection = await getConnection(name, getServerConfig(config, name), config.configPath);
+        connection = await getConnection(
+          name,
+          getServerConfig(config, name),
+          getServerSourcePath(config, name)
+        );
         return { name, catalog: await connection.listSkills() };
       } catch (error) {
         debug(`${name}: skills listing failed - ${(error as Error).message}`);
@@ -251,7 +273,7 @@ export async function skillsCommand(options: SkillsOptions): Promise<void> {
   for (const result of results) {
     if (result.error) {
       const hint = isAuthError(result.error)
-        ? `run 'mcp-cli auth login ${result.name}'`
+        ? `run 'mcp auth login ${result.name}'`
         : result.error.message;
       console.error(`Warning: ${result.name}: skills unavailable (${hint})`);
       continue;
@@ -271,7 +293,7 @@ export async function skillsCommand(options: SkillsOptions): Promise<void> {
 }
 
 /**
- * `skill <server> <name|uri> [file]`: print one verified skill file
+ * `skill cat <server> <name|uri> [file]`: print one verified skill file
  */
 export async function skillCommand(options: SkillOptions): Promise<void> {
   const { server: serverName, skill: ref, file: path } = options;
@@ -293,9 +315,9 @@ export async function skillCommand(options: SkillOptions): Promise<void> {
 }
 
 /**
- * `read <server> <uri>`: raw resources/read, unverified
+ * `resource cat <server> <uri>`: raw resources/read, unverified
  */
-export async function readCommand(options: ReadOptions): Promise<void> {
+export async function resourceCatCommand(options: ResourceCatOptions): Promise<void> {
   const { server: serverName, uri } = options;
 
   const contents = await withServer(
@@ -305,7 +327,31 @@ export async function readCommand(options: ReadOptions): Promise<void> {
     (cause) => resourceReadError(serverName, uri, cause)
   );
 
+  if (options.output) {
+    const bytes = Buffer.concat(contents.map(contentBytes));
+    try {
+      await writeFile(options.output, bytes);
+    } catch (error) {
+      exitWith({
+        code: ErrorCode.CLIENT_ERROR,
+        type: 'OUTPUT_WRITE_FAILED',
+        message: `Cannot write ${options.output}`,
+        details: (error as Error).message,
+      });
+    }
+    const types = [...new Set(contents.map((c) => c.mimeType ?? 'unknown type'))].join(', ');
+    const parts = contents.length === 1 ? '' : `, ${contents.length} contents`;
+    console.error(`Wrote ${bytes.length} bytes (${types}${parts}) to ${options.output}`);
+    return;
+  }
+
   for (const content of contents) {
     writeContent(content);
   }
+}
+
+function contentBytes(content: FileContent): Buffer {
+  if (content.text !== undefined) return Buffer.from(content.text);
+  if (content.blob !== undefined) return Buffer.from(content.blob, 'base64');
+  return Buffer.alloc(0);
 }
