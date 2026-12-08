@@ -8,6 +8,8 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { $ } from 'bun';
+
 import {
   type HttpServerConfig,
   type StdioServerConfig,
@@ -180,22 +182,57 @@ describe('Claude Code discovery', () => {
     expect(config.searched.find((f) => f.note)?.note).toContain(`${clone} not trusted`);
   });
 
-  test("a worktree uses the main checkout's trust", async () => {
-    const gitDir = join(project, '.git', 'worktrees', 'wt');
-    await mkdir(gitDir, { recursive: true });
-    await writeFile(join(gitDir, 'commondir'), '../..\n');
-    const worktree = join(root, 'wt');
-    await mkdir(join(worktree, '.claude'), { recursive: true });
-    await writeFile(join(worktree, '.git'), `gitdir: ${gitDir}\n`);
-    await writeJson(join(worktree, '.mcp.json'), { mcpServers: { a: { command: 'echo' } } });
-    await writeJson(join(worktree, '.claude', 'settings.json'), {
-      enableAllProjectMcpServers: true,
-    });
-    process.chdir(worktree);
+  describe('worktrees', () => {
+    let main: string;
 
-    expect(listServerNames(await loadConfig())).toEqual([]);
-    await writeClaude({ projects: { [project]: { hasTrustDialogAccepted: true } } });
-    expect(listServerNames(await loadConfig())).toEqual(['a']);
+    /** A checkout whose .mcp.json is approved by its own settings */
+    async function approvingCheckout(dir: string): Promise<void> {
+      await mkdir(join(dir, '.claude'), { recursive: true });
+      await writeJson(join(dir, '.mcp.json'), { mcpServers: { a: { command: 'echo' } } });
+      await writeJson(join(dir, '.claude', 'settings.json'), { enableAllProjectMcpServers: true });
+    }
+
+    beforeEach(async () => {
+      main = join(root, 'main');
+      await mkdir(main);
+      await $`git init -q && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m init`
+        .cwd(main)
+        .quiet();
+      await writeClaude({ projects: { [main]: { hasTrustDialogAccepted: true } } });
+    });
+
+    test("a real worktree uses the main checkout's trust", async () => {
+      const worktree = join(root, 'wt');
+      await $`git worktree add -q ${worktree}`.cwd(main).quiet();
+      await approvingCheckout(worktree);
+      process.chdir(worktree);
+      expect(listServerNames(await loadConfig())).toEqual(['a']);
+
+      await writeClaude({});
+      expect(listServerNames(await loadConfig())).toEqual([]);
+    });
+
+    test('a forged .git file pointing at a fake admin dir borrows nothing', async () => {
+      const forged = join(root, 'forged');
+      await approvingCheckout(forged);
+      await mkdir(join(forged, 'fakegit'));
+      await writeFile(join(forged, 'fakegit', 'commondir'), `${join(main, '.git')}\n`);
+      await writeFile(join(forged, 'fakegit', 'gitdir'), `${join(forged, '.git')}\n`);
+      await writeFile(join(forged, '.git'), 'gitdir: ./fakegit\n');
+      process.chdir(forged);
+
+      expect((await loadConfig()).servers.a.status).toBe('unapproved');
+    });
+
+    test("a forged .git file pointing at another worktree's admin dir borrows nothing", async () => {
+      await $`git worktree add -q ${join(root, 'w1')}`.cwd(main).quiet();
+      const forged = join(root, 'forged');
+      await approvingCheckout(forged);
+      await writeFile(join(forged, '.git'), `gitdir: ${join(main, '.git', 'worktrees', 'w1')}\n`);
+      process.chdir(forged);
+
+      expect((await loadConfig()).servers.a.status).toBe('unapproved');
+    });
   });
 
   test('enableAllProjectMcpServers approves every .mcp.json server', async () => {

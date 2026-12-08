@@ -225,6 +225,22 @@ export function discoverClaudeConfig(cwd = process.cwd()): ClaudeDiscovery {
 
   const key = trustKey(dirs);
   const trusted = isTrusted(claude?.projects, key);
+  for (const dir of new Set([...mcpJson{,.local}.json is committed with the repo, so (as in
+  // Claude Code) its approvals count only once the folder is trusted; otherwise a cloned
+  // repo could approve its own .mcp.json commands. Its disables always count.
+  const userSettings = [
+    join(claudeConfigDir(), 'settings.json'),
+    join(claudeConfigDir(), 'settings.local.json'),
+  ].map((path) => readJson(path, 'settings', searched));
+  const approving = userSettings.filter((s): s is Record<string, unknown> => s !== undefined);
+  const disabling = [...approving];
+  if (local) {
+    approving.push(local);
+    disabling.push(local);
+  }
+
+  const key = trustKey(dirs);
+  const trusted = isTrusted(claude?.projects, key);
   for (const dir of new Set([...mcpJsonDirs, root])) {
     for (const name of ['settings.json', 'settings.local.json']) {
       const settings = readJson(join(dir, '.claude', name), 'settings', searched);
