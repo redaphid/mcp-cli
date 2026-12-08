@@ -2,10 +2,11 @@
  * Command helpers: error descriptions, connect deadline, sorted suggestions
  */
 
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 
 import { withDeadline } from '../src/client';
 import { describeError } from '../src/commands/shared';
+import { getConnectTimeoutMs } from '../src/config';
 import { serverNotFoundError } from '../src/errors';
 
 describe('describeError', () => {
@@ -22,6 +23,33 @@ describe('describeError', () => {
     });
     expect(describeError(error)).toBe('Error POSTing to endpoint (HTTP 401): nope');
     expect(describeError(new Error('plain'))).toBe('plain');
+  });
+});
+
+describe('getConnectTimeoutMs', () => {
+  const saved = { timeout: process.env.MCP_TIMEOUT, connect: process.env.MCP_CONNECT_TIMEOUT };
+  afterEach(() => {
+    for (const [key, value] of [
+      ['MCP_TIMEOUT', saved.timeout],
+      ['MCP_CONNECT_TIMEOUT', saved.connect],
+    ] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  test('HTTP defaults to 30s, not the 30 min call timeout', () => {
+    delete process.env.MCP_TIMEOUT;
+    delete process.env.MCP_CONNECT_TIMEOUT;
+    expect(getConnectTimeoutMs('http')).toBe(30_000);
+    expect(getConnectTimeoutMs('stdio')).toBe(1_800_000);
+  });
+
+  test('MCP_CONNECT_TIMEOUT sets both, capped by MCP_TIMEOUT', () => {
+    process.env.MCP_CONNECT_TIMEOUT = '90';
+    expect(getConnectTimeoutMs('stdio')).toBe(90_000);
+    process.env.MCP_TIMEOUT = '5';
+    expect(getConnectTimeoutMs('http')).toBe(5_000);
   });
 });
 

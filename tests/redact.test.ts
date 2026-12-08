@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from 'bun:test';
 
-import { redactArgs, redactConfig, redactUrl } from '../src/redact';
+import { redactArgs, redactConfig, redactText, redactUrl } from '../src/redact';
 
 describe('redact', () => {
   test('header and env values', () => {
@@ -59,6 +59,40 @@ describe('redact', () => {
       '8080',
       'https://REDACTED:REDACTED@h/x?key=REDACTED',
     ]);
+  });
+
+  test('mcp-remote style headers, -k and inline credentials', () => {
+    expect(
+      redactArgs([
+        'mcp-remote',
+        'https://h/mcp',
+        '--header',
+        'Authorization: Bearer abc',
+        '-H',
+        'X-Api-Key: k',
+        '-k',
+        'secret',
+        'Authorization:Bearer t2',
+        '--opt=Bearer t3',
+      ])
+    ).toEqual([
+      'mcp-remote',
+      'https://h/mcp',
+      '--header',
+      '<redacted>',
+      '-H',
+      '<redacted>',
+      '-k',
+      '<redacted>',
+      'Authorization:<redacted>',
+      '--opt=Bearer <redacted>',
+    ]);
+  });
+
+  test('server stderr', () => {
+    expect(redactText('sending Authorization: Bearer abc\nok')).toBe(
+      'sending Authorization: <redacted>\nok'
+    );
   });
 
   test('--show-secrets keeps everything', () => {

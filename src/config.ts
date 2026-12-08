@@ -236,6 +236,21 @@ export function getTimeoutMs(): number {
   return DEFAULT_TIMEOUT_MS;
 }
 
+export const DEFAULT_CONNECT_TIMEOUT_MS = 30_000;
+
+/**
+ * How long connecting may take before it fails.
+ * @env MCP_CONNECT_TIMEOUT - seconds. Unset: 30s for HTTP servers, whose filtered ports
+ * otherwise hang; MCP_TIMEOUT for stdio servers, since `npx` may install the server first.
+ * Never longer than MCP_TIMEOUT.
+ */
+export function getConnectTimeoutMs(transport: 'http' | 'stdio'): number {
+  const seconds = Number.parseInt(process.env.MCP_CONNECT_TIMEOUT ?? '', 10);
+  const total = getTimeoutMs();
+  if (seconds > 0) return Math.min(seconds * 1000, total);
+  return transport === 'http' ? Math.min(DEFAULT_CONNECT_TIMEOUT_MS, total) : total;
+}
+
 /**
  * Get concurrency limit for parallel server connections
  * @env MCP_CONCURRENCY - max parallel connections (default: 5)

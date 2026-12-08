@@ -151,7 +151,8 @@ mcp inspect github --format '{{.source}}'
 ```
 
 Header and env values, URL credentials and query values, and the values of secret-looking
-args (`--token`, `--api-key`, `--password`, `*secret*`, ...) print redacted unless you pass
+args (`--token`, `--api-key`, `--password`, `*secret*`, `-k`, `--header`/`-H`, and anything
+after `Authorization:` or `Bearer `) print redacted unless you pass
 `--show-secrets`.
 `mcp server inspect` and `mcp tool inspect` are the same command restricted to one kind of target.
 
@@ -462,7 +463,10 @@ Otherwise `mcp` merges these sources. On a name clash the first wins, mirroring 
   `enableAllProjectMcpServers` or `enabledMcpjsonServers` in `~/.claude/settings.json` or
   the `~/.claude.json` project entry. A repo's own `.claude/settings.json` and
   `.claude/settings.local.json` count only once you have accepted Claude Code's trust dialog
-  for that folder (or a parent), so a cloned repo cannot approve its own commands. Others
+  for that repository: `projects["<git root>"].hasTrustDialogAccepted` in `~/.claude.json`
+  (the main checkout's root for a worktree; the folder itself outside a repository). As in
+  Claude Code, trusting a parent folder does not count, so a repo cloned under a trusted
+  folder cannot approve its own commands. Others
   show as `unapproved` in `mcp ls -a`; `disabledMcpjsonServers` marks them `disabled`.
 - An entry that cannot run (`unapproved`, `skipped`) never hides a working lower-scope
   server of the same name; `mcp ls -a` and `mcp config` show it as shadowed.
@@ -485,23 +489,24 @@ Run `mcp config` to see every server's scope and source and the files searched.
 
 ### Environment Variables
 
-| Variable              | Description                                          | Default               |
-| --------------------- | ---------------------------------------------------- | --------------------- |
-| `MCP_CONFIG_PATH`     | Use only this config file (like `-c`)                | (none)                |
-| `MCP_NO_CLAUDE`       | `1` disables Claude Code config discovery            | (unset)               |
-| `CLAUDE_CONFIG_DIR`   | Claude Code config dir (`.claude.json`, settings)    | `~/.claude`, `~`      |
-| `MCP_CLAUDE_CONFIG`   | Path of the claude.json file to read                 | `~/.claude.json`      |
-| `MCP_DEBUG`           | Enable debug output                                  | `false`               |
-| `NO_COLOR`            | Disable colored output                               | (unset)               |
-| `MCP_TIMEOUT`         | Request and connect timeout (seconds)                | `1800` (30 min)       |
-| `MCP_CONCURRENCY`     | Servers processed in parallel (not a limit on total) | `5`                   |
-| `MCP_MAX_RETRIES`     | Retry attempts for transient errors (0 = disable)    | `3`                   |
-| `MCP_RETRY_DELAY`     | Base retry delay (milliseconds)                      | `1000`                |
-| `MCP_STRICT_ENV`      | Error on missing `${VAR}` in a `-c` config           | `true`                |
-| `MCP_NO_DAEMON`       | Disable connection caching (force fresh connections) | `false`               |
-| `MCP_DAEMON_TIMEOUT`  | Idle timeout for cached connections (seconds)        | `60`                  |
-| `MCP_OAUTH_KEY_STORE` | Where the OAuth master key lives: `os` or `file`     | `os` if available     |
-| `MCP_OAUTH_DIR`       | Directory for encrypted OAuth credential files       | `~/.config/mcp/oauth` |
+| Variable              | Description                                          | Default                        |
+| --------------------- | ---------------------------------------------------- | ------------------------------ |
+| `MCP_CONFIG_PATH`     | Use only this config file (like `-c`)                | (none)                         |
+| `MCP_NO_CLAUDE`       | `1` disables Claude Code config discovery            | (unset)                        |
+| `CLAUDE_CONFIG_DIR`   | Claude Code config dir (`.claude.json`, settings)    | `~/.claude`, `~`               |
+| `MCP_CLAUDE_CONFIG`   | Path of the claude.json file to read                 | `~/.claude.json`               |
+| `MCP_DEBUG`           | Enable debug output                                  | `false`                        |
+| `NO_COLOR`            | Disable colored output                               | (unset)                        |
+| `MCP_TIMEOUT`         | Request timeout (seconds)                            | `1800` (30 min)                |
+| `MCP_CONNECT_TIMEOUT` | Connect timeout (seconds), capped by `MCP_TIMEOUT`   | `30` HTTP, `MCP_TIMEOUT` stdio |
+| `MCP_CONCURRENCY`     | Servers processed in parallel (not a limit on total) | `5`                            |
+| `MCP_MAX_RETRIES`     | Retry attempts for transient errors (0 = disable)    | `3`                            |
+| `MCP_RETRY_DELAY`     | Base retry delay (milliseconds)                      | `1000`                         |
+| `MCP_STRICT_ENV`      | Error on missing `${VAR}` in a `-c` config           | `true`                         |
+| `MCP_NO_DAEMON`       | Disable connection caching (force fresh connections) | `false`                        |
+| `MCP_DAEMON_TIMEOUT`  | Idle timeout for cached connections (seconds)        | `60`                           |
+| `MCP_OAUTH_KEY_STORE` | Where the OAuth master key lives: `os` or `file`     | `os` if available              |
+| `MCP_OAUTH_DIR`       | Directory for encrypted OAuth credential files       | `~/.config/mcp/oauth`          |
 
 ## Using with AI Agents
 

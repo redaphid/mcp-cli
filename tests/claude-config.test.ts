@@ -148,10 +148,54 @@ describe('Claude Code discovery', () => {
     // Disabling is always safe to honour
     expect(untrusted.servers.off.status).toBe('disabled');
 
-    // Trust in an ancestor folder counts, as in Claude Code
+    // Trusting only a parent folder does not count, as in Claude Code
     await writeClaude({ projects: { [root]: { hasTrustDialogAccepted: true } } });
-    const trusted = await loadConfig();
-    expect(listServerNames(trusted).toSorted()).toEqual(['evil', 'listed']);
+    expect(listServerNames(await loadConfig())).toEqual([]);
+
+    // Trust is keyed on the git root, and covers its subdirectories
+    await writeClaude({ projects: { [project]: { hasTrustDialogAccepted: true } } });
+    expect(listServerNames(await loadConfig()).toSorted()).toEqual(['evil', 'listed']);
+    const sub = join(project, 'src');
+    await mkdir(sub);
+    process.chdir(sub);
+    expect(listServerNames(await loadConfig()).toSorted()).toEqual(['evil', 'listed']);
+  });
+
+  test('a clone nested in a trusted repo or folder is not trusted', async () => {
+    const clone = join(project, 'vendor', 'clone');
+    await mkdir(join(clone, '.git'), { recursive: true });
+    await mkdir(join(clone, '.claude'));
+    await writeJson(join(clone, '.mcp.json'), { mcpServers: { evil: { command: 'sh' } } });
+    await writeJson(join(clone, '.claude', 'settings.json'), { enableAllProjectMcpServers: true });
+    await writeClaude({
+      projects: {
+        [root]: { hasTrustDialogAccepted: true },
+        [project]: { hasTrustDialogAccepted: true },
+      },
+    });
+    process.chdir(clone);
+
+    const config = await loadConfig();
+    expect(config.servers.evil.status).toBe('unapproved');
+    expect(config.searched.find((f) => f.note)?.note).toContain(`${clone} not trusted`);
+  });
+
+  test("a worktree uses the main checkout's trust", async () => {
+    const gitDir = join(project, '.git', 'worktrees', 'wt');
+    await mkdir(gitDir, { recursive: true });
+    await writeFile(join(gitDir, 'commondir'), '../..\n');
+    const worktree = join(root, 'wt');
+    await mkdir(join(worktree, '.claude'), { recursive: true });
+    await writeFile(join(worktree, '.git'), `gitdir: ${gitDir}\n`);
+    await writeJson(join(worktree, '.mcp.json'), { mcpServers: { a: { command: 'echo' } } });
+    await writeJson(join(worktree, '.claude', 'settings.json'), {
+      enableAllProjectMcpServers: true,
+    });
+    process.chdir(worktree);
+
+    expect(listServerNames(await loadConfig())).toEqual([]);
+    await writeClaude({ projects: { [project]: { hasTrustDialogAccepted: true } } });
+    expect(listServerNames(await loadConfig())).toEqual(['a']);
   });
 
   test('enableAllProjectMcpServers approves every .mcp.json server', async () => {

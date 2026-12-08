@@ -448,17 +448,18 @@ export type ParseResult =
   | { kind: 'error'; error: CliError };
 
 /**
- * Split bundled short flags (`-aq` → `-a -q`) when every letter is a known flag that
- * takes no value; anything else is left for the parser to judge. Stops at `--`.
+ * Split bundled short flags (`-aq` → `-a -q`, `-ac file` → `-a -c file`) when every
+ * letter is a known flag and only the last takes a value; anything else is left for the parser to judge. Stops at `--`.
  */
 export function expandShortFlags(argv: string[]): string[] {
   const end = argv.indexOf('--');
   return argv.flatMap((arg, i) => {
     if ((end !== -1 && i > end) || !/^-[a-zA-Z]{2,}$/.test(arg)) return [arg];
     const flags = Array.from(arg.slice(1), (letter) => `-${letter}`);
-    const bundled = flags.every((flag) => {
+    // Only the last flag may take a value (`-ac path`), as in getopt
+    const bundled = flags.every((flag, index) => {
       const key = FLAG_BY_NAME.get(flag);
-      return key !== undefined && !FLAGS[key].value;
+      return key !== undefined && (!FLAGS[key].value || index === flags.length - 1);
     });
     return bundled ? flags : [arg];
   });

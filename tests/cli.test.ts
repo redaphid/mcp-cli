@@ -148,8 +148,9 @@ describe('parseCli', () => {
   test('bundled short flags', () => {
     expect(ok(['ls', '-aq']).options).toMatchObject({ all: true, quiet: true });
     expect(ok(['-dq', 'tool', 'ls']).flags).toMatchObject({ debug: true, quiet: true });
-    // -c takes a value, so it cannot be bundled
-    expect(error(['ls', '-ac']).type).toBe('UNKNOWN_OPTION');
+    // A value flag may end a bundle, as in getopt; anywhere else it cannot
+    expect(ok(['ls', '-ac', 'x.json']).flags).toMatchObject({ all: true, config: 'x.json' });
+    expect(error(['ls', '-ca', 'x.json']).type).toBe('UNKNOWN_OPTION');
     expect(error(['ls', '-ax']).type).toBe('UNKNOWN_OPTION');
   });
 

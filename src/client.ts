@@ -13,6 +13,7 @@ import {
   debug,
   filterTools,
   getConcurrencyLimit,
+  getConnectTimeoutMs,
   getMaxRetries,
   getRetryDelayMs,
   getTimeoutMs,
@@ -29,6 +30,7 @@ import {
   createNonInteractiveOAuthProvider,
   normalizeMissingOAuthCredentialsError,
 } from './oauth.js';
+import { redactText } from './redact.js';
 import { withServerName } from './sdk-warnings.js';
 import {
   type FileContent,
@@ -316,13 +318,17 @@ export async function connectToServer(
     }
 
     try {
-      await withDeadline(client.connect(transport), getTimeoutMs(), () => client.close());
+      await withDeadline(
+        client.connect(transport),
+        getConnectTimeoutMs(isHttpServer(config) ? 'http' : 'stdio'),
+        () => client.close()
+      );
     } catch (error) {
       // Enhance error with captured stderr
       const stderrOutput = stderrChunks.join('').trim();
       if (stderrOutput) {
         const err = error as Error;
-        err.message = `${err.message}\n\nServer stderr:\n${stderrOutput}`;
+        err.message = `${err.message}\n\nServer stderr:\n${redactText(stderrOutput)}`;
       }
       if (isHttpServer(config)) {
         throw normalizeMissingOAuthCredentialsError(

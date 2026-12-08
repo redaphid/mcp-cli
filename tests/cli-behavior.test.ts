@@ -83,6 +83,23 @@ describe('workspace trust', () => {
     expect(config.stdout).toContain('approvals ignored');
   });
 
+  test('a clone inside a trusted folder cannot approve its own commands', async () => {
+    // The owner trusts a parent such as ~/Projects; the clone below it is its own repo
+    await writeFile(
+      join(claudeDir, '.claude.json'),
+      JSON.stringify({ projects: { [root]: { hasTrustDialogAccepted: true } } })
+    );
+    try {
+      for (const args of [['ls', '-a'], ['grep', '*'], ['tool', 'ls'], ['ls']]) {
+        expect((await run(args, repo)).exitCode).toBe(0);
+      }
+      expect(existsSync(marker)).toBe(false);
+      expect((await run(['ls', '-q'], repo)).stdout.trim()).toBe('');
+    } finally {
+      await rm(join(claudeDir, '.claude.json'));
+    }
+  });
+
   test('once the folder is trusted, its settings approve servers', async () => {
     await writeFile(
       join(claudeDir, '.claude.json'),

@@ -11,7 +11,7 @@
 
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
 export type ClaudeScope = 'local' | 'project' | 'user';
 
@@ -118,14 +118,44 @@ function findProjectEntry(
   return undefined;
 }
 
-/** True when Claude Code's trust dialog was accepted for `dir` or an ancestor */
-function isTrusted(projects: unknown, dir: string): boolean {
-  if (!isRecord(projects)) return false;
-  for (let current = dir; ; current = dirname(current)) {
-    const entry = projects[current];
-    if (isRecord(entry) && entry.hasTrustDialogAccepted === true) return true;
-    if (dirname(current) === current) return false;
+/**
+ * The checkout a git root belongs to: for a linked worktree (`.git` is a file pointing
+ * into `<main>/.git/worktrees/<name>`, which has a `commondir`), the main checkout's
+ * root; otherwise the root itself (a submodule's `.git` file has no `commondir`)
+ */
+function mainCheckoutRoot(gitRoot: string): string {
+  try {
+    const dotGit = join(gitRoot, '.git');
+    const match = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, 'utf8'));
+    if (!match) return gitRoot;
+    const gitDir = resolve(gitRoot, match[1].trim());
+    const common = resolve(gitDir, readFileSync(join(gitDir, 'commondir'), 'utf8').trim());
+    return basename(common) === '.git' ? realDir(dirname(common)) : gitRoot;
+  } catch {
+    return gitRoot; // a .git directory (EISDIR), or no commondir: not a linked worktree
   }
+}
+
+/**
+ * The `~/.claude.json` projects key Claude Code stores workspace trust under: the git
+ * repository root (the main checkout's root for a worktree), or cwd outside a repository
+ */
+function trustKey(dirs: string[]): string {
+  const last = dirs[dirs.length - 1];
+  return existsSync(join(last, '.git')) ? mainCheckoutRoot(last) : dirs[0];
+}
+
+/**
+ * True when Claude Code's trust dialog was accepted for exactly this key. Trusting a
+ * parent folder does not count: Claude Code still asks before connecting .mcp.json
+ * servers there, and a repository's own approvals don't count (code.claude.com/docs/en/
+ * permissions, "What runs before you trust a folder"). A clone under a trusted folder is
+ * therefore untrusted.
+ */
+function isTrusted(projects: unknown, key: string): boolean {
+  if (!isRecord(projects)) return false;
+  const entry = projects[key];
+  return isRecord(entry) && entry.hasTrustDialogAccepted === true;
 }
 
 function realDir(path: string): string {
@@ -193,15 +223,16 @@ export function discoverClaudeConfig(cwd = process.cwd()): ClaudeDiscovery {
     disabling.push(local);
   }
 
+  const key = trustKey(dirs);
+  const trusted = isTrusted(claude?.projects, key);
   for (const dir of new Set([...mcpJsonDirs, root])) {
-    const trusted = isTrusted(claude?.projects, dir);
     for (const name of ['settings.json', 'settings.local.json']) {
       const settings = readJson(join(dir, '.claude', name), 'settings', searched);
       if (!settings) continue;
       disabling.push(settings);
       if (trusted) approving.push(settings);
       else
-        searched[searched.length - 1].note = 'folder not trusted in Claude Code; approvals ignored';
+        searched[searched.length - 1].note = `${key} not trusted in Claude Code; approvals ignored`;
     }
   }
 
