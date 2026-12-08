@@ -14,13 +14,14 @@ import {
   serverConnectionError,
   toolNotFoundError,
   toolExecutionError,
-  invalidTargetError,
   invalidJsonArgsError,
   unknownOptionError,
   missingArgumentError,
   ambiguousCommandError,
   unknownSubcommandError,
   tooManyArgumentsError,
+  editDistance,
+  suggestCommand,
   ErrorCode,
 } from '../src/errors';
 
@@ -68,7 +69,8 @@ describe('errors', () => {
     test('configSearchError lists search paths', () => {
       const error = configSearchError();
       expect(error.type).toBe('CONFIG_NOT_FOUND');
-      expect(error.details).toContain('Searched:');
+      expect(error.details).toContain('Searched');
+      expect(error.details).toContain('.claude.json');
       expect(error.suggestion).toContain('mcp_servers.json');
     });
 
@@ -92,7 +94,7 @@ describe('errors', () => {
       expect(error.message).toContain('unknown');
       expect(error.details).toContain('github');
       expect(error.details).toContain('filesystem');
-      expect(error.suggestion).toContain('mcp-cli github');
+      expect(error.suggestion).toContain('mcp inspect github');
     });
 
     test('serverNotFoundError handles empty server list', () => {
@@ -130,7 +132,7 @@ describe('errors', () => {
       expect(error.message).toContain('unknown');
       expect(error.message).toContain('github');
       expect(error.details).toContain('search');
-      expect(error.suggestion).toContain('mcp-cli github');
+      expect(error.suggestion).toContain('mcp tool ls github');
     });
 
     test('toolNotFoundError truncates long tool lists', () => {
@@ -157,13 +159,6 @@ describe('errors', () => {
   });
 
   describe('argument errors', () => {
-    test('invalidTargetError shows expected format', () => {
-      const error = invalidTargetError('badformat');
-      expect(error.type).toBe('INVALID_TARGET');
-      expect(error.details).toContain('server/tool');
-      expect(error.suggestion).toContain('mcp-cli <server>/<tool>');
-    });
-
     test('invalidJsonArgsError truncates long input', () => {
       const longInput = 'x'.repeat(200);
       const error = invalidJsonArgsError(longInput);
@@ -181,7 +176,7 @@ describe('errors', () => {
       const error = unknownOptionError('--bad');
       expect(error.type).toBe('UNKNOWN_OPTION');
       expect(error.message).toContain('--bad');
-      expect(error.suggestion).toContain('-c/--config');
+      expect(error.suggestion).toContain('--help');
     });
 
     test('unknownOptionError shows context for --server', () => {
@@ -217,7 +212,7 @@ describe('errors', () => {
       expect(error.type).toBe('AMBIGUOUS_COMMAND');
       expect(error.details).toContain('server tool');
       expect(error.suggestion).toContain('call server tool');
-      expect(error.suggestion).toContain('info server tool');
+      expect(error.suggestion).toContain('inspect server/tool');
     });
 
     test('ambiguousCommandError handles args case', () => {
@@ -226,25 +221,37 @@ describe('errors', () => {
       expect(error.suggestion).toContain('<json>');
     });
 
-    test('unknownSubcommandError suggests call for run/execute', () => {
-      const error = unknownSubcommandError('run');
+    const top = ['ls', 'inspect', 'call', 'grep', 'config', 'server', 'tool', 'skill'];
+
+    test('unknownSubcommandError maps familiar words to commands', () => {
+      expect(unknownSubcommandError('exec', top).suggestion).toContain('mcp call');
+      expect(unknownSubcommandError('info', top).suggestion).toContain('mcp inspect');
+      expect(unknownSubcommandError('list', top).suggestion).toContain('mcp ls');
+      expect(unknownSubcommandError('find', top).suggestion).toContain('mcp grep');
+      expect(unknownSubcommandError('skills', top).suggestion).toContain('mcp skill ls');
+    });
+
+    test('unknownSubcommandError suggests the closest command for typos', () => {
+      const error = unknownSubcommandError('inspct', top);
       expect(error.type).toBe('UNKNOWN_SUBCOMMAND');
-      expect(error.suggestion).toContain('call');
+      expect(error.suggestion).toBe("Did you mean 'mcp inspect'?");
     });
 
-    test('unknownSubcommandError suggests info for list/get', () => {
-      const error = unknownSubcommandError('list');
-      expect(error.suggestion).toContain('info');
+    test('unknownSubcommandError names the management command', () => {
+      const error = unknownSubcommandError('lss', ['ls', 'inspect'], 'tool');
+      expect(error.message).toContain('tool command');
+      expect(error.suggestion).toContain('mcp tool ls');
     });
 
-    test('unknownSubcommandError suggests grep for search/find', () => {
-      const error = unknownSubcommandError('search');
-      expect(error.suggestion).toContain('grep');
-    });
-
-    test('unknownSubcommandError shows help for unknown alias', () => {
-      const error = unknownSubcommandError('unknown');
+    test('unknownSubcommandError shows help when nothing is close', () => {
+      const error = unknownSubcommandError('zzzzzzzz', top);
       expect(error.suggestion).toContain('--help');
+    });
+
+    test('editDistance counts edits', () => {
+      expect(editDistance('kitten', 'sitting')).toBe(3);
+      expect(editDistance('', 'ab')).toBe(2);
+      expect(suggestCommand('gerp', top)).toBe('grep');
     });
 
     test('tooManyArgumentsError shows counts', () => {

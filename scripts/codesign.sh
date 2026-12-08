@@ -4,7 +4,7 @@
 #
 # Usage:
 #   ./scripts/codesign.sh setup            Create the signing identity (once)
-#   ./scripts/codesign.sh sign [binary]    Sign a binary (default: dist/mcp-cli)
+#   ./scripts/codesign.sh sign [binary]    Sign a binary (default: dist/mcp)
 #
 # Env:
 #   MCP_CODESIGN_IDENTITY   Certificate common name (default: "mcp-cli local")
@@ -69,7 +69,7 @@ EOF
 }
 
 sign() {
-  local binary="${1:-dist/mcp-cli}"
+  local binary="${1:-dist/mcp}"
   [ -f "$binary" ] || die "$binary not found; run 'bun run build' first"
   has_identity || die "signing identity \"$IDENTITY\" not found; run '$0 setup' first"
 

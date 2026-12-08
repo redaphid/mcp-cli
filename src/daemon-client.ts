@@ -5,7 +5,8 @@
  */
 
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { devNull } from 'node:os';
+import { join, resolve as resolvePath } from 'node:path';
 
 import {
   type ServerConfig,
@@ -208,8 +209,19 @@ async function spawnDaemon(
   debug(`[daemon-client] Spawning daemon for ${serverName}`);
 
   // From source, run daemon.ts; a compiled binary has no daemon.ts on disk, so it re-executes itself
+  // (built with Bun's cwd config autoload off). The daemon starts in the current folder, which may
+  // be untrusted, so from source it gets the same flags as src/index.ts's #! line
+  // (docs/untrusted-folders.md lists what each one closes)
   const daemonScript = join(import.meta.dir, 'daemon.ts');
-  const entry = existsSync(daemonScript) ? ['run', daemonScript] : [];
+  const entry = existsSync(daemonScript)
+    ? [
+        '--no-env-file',
+        `--config=${devNull}`,
+        `--tsconfig-override=${devNull}`,
+        'run',
+        daemonScript,
+      ]
+    : [];
 
   // Config carries resolved secrets and the master key comes from the OS store (which may
   // prompt): load it here, once per CLI process, and send both via stdin, never argv (ps)
@@ -285,6 +297,30 @@ async function spawnDaemon(
 }
 
 /**
+ * The config a daemon runs and the namespace that identifies it.
+ *
+ * A stdio server inherits the daemon's working directory, and relative paths in its
+ * args (`server-filesystem .`) resolve against it, so the caller's directory is pinned
+ * into the config: it becomes the server's cwd and part of the config hash, and each
+ * directory gets its own daemon. HTTP daemons are keyed by their credential identity.
+ */
+export function daemonTarget(
+  serverName: string,
+  config: ServerConfig,
+  configPath?: string,
+  cwd = process.cwd()
+): { config: ServerConfig; namespace: string } {
+  if ('url' in config) {
+    return {
+      config,
+      namespace: getCredentialIdentity(configPath ?? cwd, serverName, config.url),
+    };
+  }
+  const pinned = { ...config, cwd: resolvePath(cwd, config.cwd ?? '.') };
+  return { config: pinned, namespace: `${serverName}-${getConfigHash(pinned)}` };
+}
+
+/**
  * Get or create a daemon connection for a server
  * Returns null if daemon mode fails (caller should fallback to direct connection)
  */
@@ -300,10 +336,9 @@ export async function getDaemonConnection(
     return null;
   }
 
-  const namespace =
-    'url' in config
-      ? getCredentialIdentity(configPath ?? process.cwd(), serverName, config.url)
-      : `${serverName}-${getConfigHash(config)}`;
+  const target = daemonTarget(serverName, config, configPath);
+  config = target.config;
+  const namespace = target.namespace;
   const socketPath = getSocketPath(namespace);
 
   // Check if valid daemon exists

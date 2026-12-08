@@ -13,6 +13,7 @@ import {
   debug,
   filterTools,
   getConcurrencyLimit,
+  getConnectTimeoutMs,
   getMaxRetries,
   getRetryDelayMs,
   getTimeoutMs,
@@ -29,6 +30,7 @@ import {
   createNonInteractiveOAuthProvider,
   normalizeMissingOAuthCredentialsError,
 } from './oauth.js';
+import { redactText } from './redact.js';
 import { withServerName } from './sdk-warnings.js';
 import {
   type FileContent,
@@ -243,6 +245,30 @@ export async function countSkills(
 }
 
 /**
+ * Reject when `promise` takes longer than `ms` (MCP_TIMEOUT), running `onTimeout` first.
+ * A TCP connect that never completes (a filtered port) otherwise hangs forever.
+ */
+export async function withDeadline<T>(
+  promise: Promise<T>,
+  ms: number,
+  onTimeout: () => Promise<void> | void
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      Promise.resolve(onTimeout())
+        .catch(() => {})
+        .finally(() => reject(new Error(`Connection timed out after ${Math.round(ms / 1000)}s`)));
+    }, ms);
+  });
+  try {
+    return await Promise.race([promise, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * Connect to an MCP server with retry logic
  * Captures stderr from stdio servers to include in error messages
  */
@@ -279,27 +305,30 @@ export async function connectToServer(
     } else {
       transport = createStdioTransport(config);
 
-      // Capture stderr for debugging - attach BEFORE connect
-      // Always stream stderr immediately so auth prompts are visible
+      // Buffer stderr (attached BEFORE connect) for connection error messages;
+      // stream it live only with -d/MCP_DEBUG so it doesn't flood ls/grep output
       const stderrStream = transport.stderr;
       if (stderrStream) {
         stderrStream.on('data', (chunk: Buffer) => {
           const text = chunk.toString();
           stderrChunks.push(text);
-          // Always stream stderr immediately so users can see auth prompts
-          process.stderr.write(`[${serverName}] ${text}`);
+          if (process.env.MCP_DEBUG) process.stderr.write(`[${serverName}] ${text}`);
         });
       }
     }
 
     try {
-      await client.connect(transport);
+      await withDeadline(
+        client.connect(transport),
+        getConnectTimeoutMs(isHttpServer(config) ? 'http' : 'stdio'),
+        () => client.close()
+      );
     } catch (error) {
       // Enhance error with captured stderr
       const stderrOutput = stderrChunks.join('').trim();
       if (stderrOutput) {
         const err = error as Error;
-        err.message = `${err.message}\n\nServer stderr:\n${stderrOutput}`;
+        err.message = `${err.message}\n\nServer stderr:\n${redactText(stderrOutput)}`;
       }
       if (isHttpServer(config)) {
         throw normalizeMissingOAuthCredentialsError(
@@ -310,16 +339,6 @@ export async function connectToServer(
         );
       }
       throw error;
-    }
-
-    // For successful connections, forward stderr to console
-    if (!isHttpServer(config)) {
-      const stderrStream = (transport as StdioClientTransport).stderr;
-      if (stderrStream) {
-        stderrStream.on('data', (chunk: Buffer) => {
-          process.stderr.write(chunk);
-        });
-      }
     }
 
     return {

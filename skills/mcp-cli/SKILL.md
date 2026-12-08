@@ -1,183 +1,118 @@
 ---
 name: mcp-cli
 description: |
-  Interface for MCP (Model Context Protocol) servers through the `mcp-cli` command. Use when you need to interact with external tools, APIs, or data sources through MCP servers; run `mcp-cli` to see what is available.
+  Interface for MCP (Model Context Protocol) servers through the docker-style `mcp` command. Use when you need to interact with external tools, APIs, or data sources through MCP servers; run `mcp ls` and `mcp tool ls` to see what is available.
 metadata:
-  version: '1.2.1'
+  version: '2.0.0'
 ---
 
-# MCP-CLI
+# mcp
 
 Access MCP servers through the command line. MCP enables interaction with external systems like GitHub, filesystems, databases, and APIs.
 
-When asked to use this skill, run `mcp-cli` first to see which servers and tools are available.
+When asked to use this skill, run `mcp ls` first to see which servers are available. `mcp` finds the servers Claude Code uses from the current directory (`~/.claude.json`, `.mcp.json`) plus `mcp_servers.json`, with no flags.
 
 ## Commands
 
-| Command                                         | Output                                                            |
-| ----------------------------------------------- | ----------------------------------------------------------------- |
-| `mcp-cli`                                       | List all servers and tools                                        |
-| `mcp-cli info <server>`                         | Show server tools and parameters                                  |
-| `mcp-cli info <server> <tool>`                  | Get tool JSON schema                                              |
-| `mcp-cli grep "<pattern>"`                      | Search tools by name                                              |
-| `mcp-cli call <server> <tool>`                  | Call tool (reads JSON from stdin if no args)                      |
-| `mcp-cli call <server> <tool> '<json>'`         | Call tool with arguments                                          |
-| `mcp-cli auth <login\|logout\|status> <server>` | Manage OAuth tokens only (see [Authentication](#authentication))  |
-| `mcp-cli skills [server]`                       | List skills servers publish (see [Server skills](#server-skills)) |
-| `mcp-cli skill <server> <name\|uri> [file]`     | Print a skill's `SKILL.md`, or one of its files, verified         |
-| `mcp-cli read <server> <uri>`                   | Print any resource as-is, unverified                              |
+| Command                                     | Output                                                                |
+| ------------------------------------------- | --------------------------------------------------------------------- |
+| `mcp ls`                                    | Servers: NAME, SCOPE, TRANSPORT, TOOLS, STATUS (`-a` all, `-q` names) |
+| `mcp tool ls [server...]`                   | Tools: SERVER, TOOL, DESCRIPTION (`-q` gives `server/tool`)           |
+| `mcp grep "<pattern>"`                      | Tools whose name matches a glob                                       |
+| `mcp inspect <server>`                      | Server JSON: scope, source file, config, instructions, tools          |
+| `mcp inspect <server>/<tool>`               | Tool JSON: description and input schema                               |
+| `mcp call <server> <tool> '<json>'`         | Call a tool; JSON inline, on stdin, or as `--arg key=value`           |
+| `mcp auth <login\|logout\|status> <server>` | Manage OAuth tokens only (see [Authentication](#authentication))      |
+| `mcp skill ls [server]`                     | List skills servers publish (see [Server skills](#server-skills))     |
+| `mcp skill cat <server> <name\|uri> [file]` | Print a skill's `SKILL.md`, or one of its files, verified             |
+| `mcp resource cat <server> <uri>`           | Print any resource as-is, unverified                                  |
+| `mcp config`                                | Where each server comes from, and the files searched                  |
 
-**Both formats work:** `<server> <tool>` or `<server>/<tool>`
+`--format json` (or a template like `'{{.name}}'`) works on `ls`, `tool ls`, `grep`, `inspect`, `config`. `mcp <command> --help` shows usage.
 
 ## Workflow
 
-1. **Discover**: `mcp-cli` → see available servers
-2. **Explore**: `mcp-cli info <server>` → see tools with parameters
-3. **Inspect**: `mcp-cli info <server> <tool>` → get full JSON schema
-4. **Execute**: `mcp-cli call <server> <tool> '<json>'` → run with arguments
+1. **Discover**: `mcp ls` → servers and their status
+2. **Explore**: `mcp tool ls <server>` or `mcp grep "*keyword*"`
+3. **Inspect**: `mcp inspect <server>/<tool>` → JSON schema
+4. **Execute**: `mcp call <server> <tool> '<json>'`
 
 ## Server skills
 
-Some servers publish skills (MCP Skills extension). `mcp-cli` shows `Skills: N` under those servers, and `mcp-cli info <server>` shows it too. Treat a server skill like a local `SKILL.md`: read it when its description matches the task, then read only the supporting files it points to.
+Some servers publish skills (MCP Skills extension); `mcp inspect <server>` shows a `skillCount` for them. Treat a server skill like a local `SKILL.md`: read it when its description matches the task, then read only the supporting files it points to.
 
-1. **List**: `mcp-cli skills <server>` → name, description, `SKILL.md` URI, file count
-2. **Read**: `mcp-cli skill <server> <name>` → the skill's `SKILL.md`
-3. **Follow links**: a relative link like `references/setup.md` in that `SKILL.md` → `mcp-cli skill <server> <name> references/setup.md`
+1. **List**: `mcp skill ls <server>` → name, description, `SKILL.md` URI, file count
+2. **Read**: `mcp skill cat <server> <name>` → the skill's `SKILL.md`
+3. **Follow links**: a relative link like `references/setup.md` → `mcp skill cat <server> <name> references/setup.md`
 
-Every file is checked against the server's digest. Never fall back to `read` to get around `SKILL_VERIFICATION_FAILED`; report it instead. A `dynamic` skill prints with an `unverified` warning. When a name matches several skills (`AMBIGUOUS_SKILL`), pass the `SKILL.md` URI instead. Listings can be partial: a skill URI from elsewhere still works with `skill`.
+Every file is checked against the server's digest. Never fall back to `resource cat` to get around `SKILL_VERIFICATION_FAILED`; report it instead. A `dynamic` skill prints with an `unverified` warning. When a name matches several skills (`AMBIGUOUS_SKILL`), pass the `SKILL.md` URI instead.
 
 ## Authentication
 
-`mcp-cli auth status <server>` reports only the OAuth token mcp-cli stores for that server. It says nothing about servers that authenticate any other way:
+`mcp ls` shows `auth required` for a server that needs an OAuth login. `mcp auth status <server>` reports only the OAuth token `mcp` stores for that server:
 
-| Server config                                      | Auth                                            | `auth status`                                      |
-| -------------------------------------------------- | ----------------------------------------------- | -------------------------------------------------- |
-| `url` only, OAuth                                  | Browser login via `mcp-cli auth login <server>` | Meaningful: `not authenticated` → run `auth login` |
-| `url` only, public (e.g. `deepwiki`)               | None                                            | Always `not authenticated`; **ignore it**          |
-| `url` + `headers` (e.g. `Authorization`, API keys) | Static token injected from the config/env       | Always `not authenticated`; **ignore it**          |
-| `command` (+ `env`)                                | stdio process; credentials via its env          | Not applicable (errors)                            |
+| Server config                                      | Auth                                        | `auth status`                                      |
+| -------------------------------------------------- | ------------------------------------------- | -------------------------------------------------- |
+| `url` only, OAuth                                  | Browser login via `mcp auth login <server>` | Meaningful: `not authenticated` → run `auth login` |
+| `url` only, public (e.g. `deepwiki`)               | None                                        | Always `not authenticated`; **ignore it**          |
+| `url` + `headers` (e.g. `Authorization`, API keys) | Static token from the config/env            | Always `not authenticated`; **ignore it**          |
+| `command` (+ `env`)                                | stdio process; credentials via its env      | Not applicable (errors)                            |
 
-Before reporting a server as unavailable, make one cheap read-only call (e.g. a `read`/`search`/`list` tool) and judge by its result. Inspect the config shape without printing secrets, using the config file mcp-cli resolves (see [config search order](#options)):
-
-```bash
-jq -c '.mcpServers | to_entries[] | {name: .key, keys: (.value | keys), headers: ((.value.headers // {}) | keys)}' <config-file>
-```
+`mcp inspect <server>` shows the config shape with header and env values redacted.
 
 ### OAuth login
 
 When a command fails with `AUTH_ERROR` (exit code `4`):
 
-1. Run `mcp-cli auth login <server>`, passing the same `-c <path>` option if the original command used one.
+1. Run `mcp auth login <server>`, passing the same `-c <path>` option if the original command used one.
 2. Capture the authorization URL printed to stderr.
 3. Show the complete URL to the user and ask them to open it and authenticate.
 4. Keep the login process running while the user completes authentication; it is waiting for the loopback callback.
 5. Only report success after the command exits successfully.
 6. Retry the original command.
 
-Do not open the URL silently or claim authentication succeeded merely because a URL was printed. The callback uses a temporary loopback port, so use the URL exactly as printed.
+Do not open the URL silently or claim authentication succeeded merely because a URL was printed.
 
 ## Examples
 
 ```bash
-# List all servers
-mcp-cli
+mcp ls
+mcp tool ls filesystem
+mcp inspect filesystem/read_file
+mcp call filesystem read_file '{"path": "./README.md"}'
+mcp call filesystem/read_file --arg path=./README.md
+cat args.json | mcp call filesystem read_file
+mcp grep "*file*" -q
+mcp inspect github --format '{{.source}}'
 
-# With descriptions
-mcp-cli -d
-
-# See server tools
-mcp-cli info filesystem
-
-# Get tool schema (both formats work)
-mcp-cli info filesystem read_file
-mcp-cli info filesystem/read_file
-
-# Call tool
-mcp-cli call filesystem read_file '{"path": "./README.md"}'
-
-# Pipe from stdin (no '-' needed!)
-cat args.json | mcp-cli call filesystem read_file
-
-# Search for tools
-mcp-cli grep "*file*"
-
-# Output is raw text (pipe-friendly)
-mcp-cli call filesystem read_file '{"path": "./file"}' | head -10
-```
-
-## Advanced Chaining
-
-```bash
-# Chain: search files → read first match
-mcp-cli call filesystem search_files '{"path": ".", "pattern": "*.md"}' \
+# call prints raw text, so it pipes
+mcp call filesystem search_files '{"path": ".", "pattern": "*.md"}' \
   | head -1 \
-  | xargs -I {} mcp-cli call filesystem read_file '{"path": "{}"}'
-
-# Loop: process multiple files
-mcp-cli call filesystem list_directory '{"path": "./src"}' \
-  | while read f; do mcp-cli call filesystem read_file "{\"path\": \"$f\"}"; done
-
-# Conditional: check before reading
-mcp-cli call filesystem list_directory '{"path": "."}' \
-  | grep -q "README" \
-  && mcp-cli call filesystem read_file '{"path": "./README.md"}'
-
-# Multi-server aggregation
-{
-  mcp-cli call github search_repositories '{"query": "mcp", "per_page": 3}'
-  mcp-cli call filesystem list_directory '{"path": "."}'
-}
-
-# Save to file
-mcp-cli call github get_file_contents '{"owner": "x", "repo": "y", "path": "z"}' > output.txt
+  | xargs -I {} mcp call filesystem read_file '{"path": "{}"}'
 ```
 
-**Note:** `call` outputs raw text content directly (no jq needed for text extraction)
+## Options and environment
 
-## Options
-
-| Flag        | Purpose              |
-| ----------- | -------------------- |
-| `-d`        | Include descriptions |
-| `-c <path>` | Specify config file  |
-| `--version` | Show the CLI version |
-
-The config search order is:
-
-1. `-c/--config` or `MCP_CONFIG_PATH`
-2. `./mcp_servers.json`
-3. `~/.mcp_servers.json`
-4. `~/.config/mcp/mcp_servers.json`
-
-### Environment Variables
-
-| Variable             | Description                                                                      | Default         |
-| -------------------- | -------------------------------------------------------------------------------- | --------------- |
-| `MCP_CONFIG_PATH`    | Path to config file                                                              | (none)          |
-| `MCP_DEBUG`          | Enable debug output                                                              | `false`         |
-| `NO_COLOR`           | Disable colored output                                                           | (unset)         |
-| `MCP_TIMEOUT`        | Request timeout (seconds). Honored on both direct and daemon-cached connections. | `1800` (30 min) |
-| `MCP_CONCURRENCY`    | Servers processed in parallel (not a limit on total)                             | `5`             |
-| `MCP_MAX_RETRIES`    | Retry attempts for transient errors (0 = disable)                                | `3`             |
-| `MCP_RETRY_DELAY`    | Base retry delay (milliseconds)                                                  | `1000`          |
-| `MCP_STRICT_ENV`     | Error on missing `${VAR}` in config                                              | `true`          |
-| `MCP_NO_DAEMON`      | Set to `1` to disable connection caching (force fresh connections)               | (daemon on)     |
-| `MCP_DAEMON_TIMEOUT` | Idle timeout for cached connections (seconds)                                    | `60`            |
+| Flag / variable   | Purpose                                                     |
+| ----------------- | ----------------------------------------------------------- |
+| `-c <path>`       | Use only this config file (`MCP_CONFIG_PATH` does the same) |
+| `-d`              | Debug logging to stderr                                     |
+| `MCP_NO_CLAUDE=1` | Ignore Claude Code's config                                 |
+| `MCP_NO_DAEMON=1` | Disable connection caching                                  |
+| `MCP_TIMEOUT`     | Request timeout in seconds (default 1800)                   |
 
 ## Common Errors
 
-| Wrong Command                    | Error                     | Fix                                                                         |
-| -------------------------------- | ------------------------- | --------------------------------------------------------------------------- |
-| `mcp-cli server tool`            | AMBIGUOUS_COMMAND         | Use `call server tool` or `info server tool`                                |
-| `mcp-cli run server tool`        | UNKNOWN_SUBCOMMAND        | Use `call` instead of `run`                                                 |
-| `mcp-cli list`                   | UNKNOWN_SUBCOMMAND        | Use `info` instead of `list`                                                |
-| `mcp-cli call server`            | MISSING_ARGUMENT          | Add tool name                                                               |
-| `mcp-cli call server tool {bad}` | INVALID_JSON              | Use valid JSON with quotes                                                  |
-| `mcp-cli info server` (HTTP)     | AUTH_ERROR                | Run `mcp-cli auth login server` and show the URL to the user (above)        |
-| `mcp-cli skill server name`      | AMBIGUOUS_SKILL           | Use the `SKILL.md` URI listed in the error                                  |
-| `mcp-cli skill server name`      | SKILL_NOT_FOUND           | Run `mcp-cli skills server`, or pass the skill's `SKILL.md` URI             |
-| `mcp-cli skill server name`      | SKILLS_NOT_SUPPORTED      | Server publishes no skills; `mcp-cli read server <uri>` reads raw resources |
-| `mcp-cli skill server name`      | SKILL_VERIFICATION_FAILED | Content doesn't match the server's digest; don't use it                     |
+| Wrong command                                  | Error                     | Fix                                                           |
+| ---------------------------------------------- | ------------------------- | ------------------------------------------------------------- |
+| `mcp server tool`                              | AMBIGUOUS_COMMAND         | `mcp call server tool` or `mcp inspect server/tool`           |
+| `mcp info server`                              | UNKNOWN_SUBCOMMAND        | `mcp inspect server` (the error suggests the closest command) |
+| `mcp call server`                              | MISSING_ARGUMENT          | Add the tool name                                             |
+| `mcp call server tool {bad}`                   | INVALID_JSON_ARGUMENTS    | Valid JSON, or `--arg key=value`                              |
+| `mcp call` on an unapproved `.mcp.json` server | SERVER_UNAPPROVED         | Approve it in Claude Code                                     |
+| `mcp skill cat server name`                    | SKILL_NOT_FOUND           | `mcp skill ls server`, or pass the skill's `SKILL.md` URI     |
+| `mcp skill cat server name`                    | SKILLS_NOT_SUPPORTED      | Server publishes no skills; `mcp resource cat server <uri>`   |
+| `mcp skill cat server name`                    | SKILL_VERIFICATION_FAILED | Content doesn't match the server's digest; don't use it       |
 
 ## Exit Codes
 

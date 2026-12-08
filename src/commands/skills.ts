@@ -15,6 +15,7 @@ import {
   type McpServersConfig,
   type ServerConfig,
   getServerConfig,
+  getServerSourcePath,
   listServerNames,
   loadConfig,
 } from '../config.js';
@@ -53,7 +54,7 @@ export interface SkillOptions {
   configPath?: string;
 }
 
-export interface ReadOptions {
+export interface ResourceCatOptions {
   server: string;
   uri: string;
   configPath?: string;
@@ -112,7 +113,11 @@ async function withServer<T>(
 
   let connection: McpConnection;
   try {
-    connection = await getConnection(serverName, serverConfig, config.configPath);
+    connection = await getConnection(
+      serverName,
+      serverConfig,
+      getServerSourcePath(config, serverName)
+    );
   } catch (error) {
     if (isAuthError(error)) {
       console.error((error as Error).message);
@@ -204,7 +209,7 @@ async function resolveSkill(
 }
 
 /**
- * `skills [server]`: list skills from one server, or from every server that advertises them
+ * `skill ls [server]`: list skills from one server, or from every server that advertises them
  */
 export async function skillsCommand(options: SkillsOptions): Promise<void> {
   if (options.server) {
@@ -234,7 +239,11 @@ export async function skillsCommand(options: SkillsOptions): Promise<void> {
     async (name) => {
       let connection: McpConnection | undefined;
       try {
-        connection = await getConnection(name, getServerConfig(config, name), config.configPath);
+        connection = await getConnection(
+          name,
+          getServerConfig(config, name),
+          getServerSourcePath(config, name)
+        );
         return { name, catalog: await connection.listSkills() };
       } catch (error) {
         debug(`${name}: skills listing failed - ${(error as Error).message}`);
@@ -251,7 +260,7 @@ export async function skillsCommand(options: SkillsOptions): Promise<void> {
   for (const result of results) {
     if (result.error) {
       const hint = isAuthError(result.error)
-        ? `run 'mcp-cli auth login ${result.name}'`
+        ? `run 'mcp auth login ${result.name}'`
         : result.error.message;
       console.error(`Warning: ${result.name}: skills unavailable (${hint})`);
       continue;
@@ -271,7 +280,7 @@ export async function skillsCommand(options: SkillsOptions): Promise<void> {
 }
 
 /**
- * `skill <server> <name|uri> [file]`: print one verified skill file
+ * `skill cat <server> <name|uri> [file]`: print one verified skill file
  */
 export async function skillCommand(options: SkillOptions): Promise<void> {
   const { server: serverName, skill: ref, file: path } = options;
@@ -293,9 +302,9 @@ export async function skillCommand(options: SkillOptions): Promise<void> {
 }
 
 /**
- * `read <server> <uri>`: raw resources/read, unverified
+ * `resource cat <server> <uri>`: raw resources/read, unverified
  */
-export async function readCommand(options: ReadOptions): Promise<void> {
+export async function resourceCatCommand(options: ResourceCatOptions): Promise<void> {
   const { server: serverName, uri } = options;
 
   const contents = await withServer(

@@ -11,8 +11,12 @@ Two routes to the same server:
 Config used (`-c cfg.json`):
 
 ```json
-{"mcpServers":{"draw":{"url":"https://draw.hypnodroid.com/mcp"},
-               "soul":{"url":"http://localhost:<port>/metamcp/<namespace>/mcp"}}}
+{
+  "mcpServers": {
+    "draw": { "url": "https://draw.hypnodroid.com/mcp" },
+    "soul": { "url": "http://localhost:<port>/metamcp/<namespace>/mcp" }
+  }
+}
 ```
 
 Only `main` was tested, so the command names are the old ones (`info`, `read`, `skills`). The docker-style surface from #2 (`ls`, `tool ls`, `inspect`) was not part of this run.
@@ -21,30 +25,30 @@ Only `main` was tested, so the command names are the old ones (`info`, `read`, `
 
 ## Results
 
-| # | Experiment | Command (abridged) | Exit | Verdict |
-|---|---|---|---|---|
-| 1 | List servers and tools | `mcp-cli -c cfg.json` | 0 | pass. Unauthenticated draw shows `<auth required: run 'mcp-cli auth login draw'>`. After login: draw's instructions, `Skills: 19`, 21 tools. Tool order follows the server, so soul's order changes between runs. |
-| 2 | Server info and instructions | `info draw` | 0 | pass. Full instructions (1293 chars) and the skill count are printed. |
-| 3 | Tool schema | `info draw read`; `info soul` summary | 0 | rough. The summary renders `anyOf` as `area (any, optional)` and hides enums and defaults. The full schema view is fine. |
-| 4 | grep | `grep 'draw__*'`; `grep read` | 0 | pass. Matches tool names only, as documented. Each line includes the description without `-d`. `grep` waits for every server (13 s with soul in config). |
-| 5 | OAuth login | `auth login draw` | 1, then 0 | rough. See "OAuth" below. |
-| 6 | Auth status | `auth status draw` | 0 | rough. Prints `not authenticated` with exit 0, so a script cannot branch on it. |
-| 7 | Read-only call | `call draw read '{"boards":true,"limit":3}'`; `read` frame `plan` with `"board":"mcp-cli"` | 0 | pass. |
-| 8 | Write call | `call draw draw '{"board":"mcp-cli","ops":[...]}'` (rectangle + "via mcp-cli" in frame `cli-lab`) | 0 | pass. seq 157. Second write via daemon and stdin: seq 161. |
-| 9 | Tool error result | `call draw open '{"boardName":"mcp-cli"}'` (no avatar); `call soul draw__read '{"guide":"nope"}'` | **0** | **fail**. The server returns `isError: true`; the CLI prints the error text to **stdout** and exits 0. |
-| 10 | Image result | `call draw read '{"board":"mcp-cli","area":{"frame":"cli-lab"},"as":"image"}'` | 0 | **fail**. The server returns `[image/png 82 KB, text 728 chars]`; the CLI prints only the text, with no sign that an image was dropped. An image-only result would dump the whole result as JSON with base64. |
-| 11 | Large text | `read` board `as:"text","detail":"json","maxLines":2000` | 0 | pass. The server pages at about 24 KB (`427 more; pass offset=35`); the CLI prints it intact. |
-| 12 | stdin and target forms | `echo '{...}' \| call soul draw__read`, `... -`, `call soul/draw__read '{...}'` | 0 | pass. |
-| 13 | Bad JSON | `call soul draw__read '{guide:limits}'` | 1 | pass. `INVALID_JSON_ARGUMENTS` with parse detail and a hint. |
-| 14 | Bad arguments | `'{"bogus":1}'`, `'{"guide":"nope"}'` | 0 | rough. There is no client-side schema check. The server's validation error arrives as `isError` and hits bug 1. |
-| 15 | Unknown tool | `call soul draw__nope '{}'`; `call draw nope '{}'` | 2 | rough. Direct: good `TOOL_NOT_FOUND` with the tool list. Through soul: `TOOL_EXECUTION_FAILED` with "Check tool arguments match the expected schema" (wrong suggestion), and 22 s (see bug 3). |
-| 16 | Unknown server | `call nosuch x '{}'` | 1 | pass. The suggestion `Use one of: mcp-cli soul` reads like a command. |
-| 17 | Empty stdin | `call soul draw__read < /dev/null` | 0 | rough. Sends `{}` silently; the server answers `no board is open` (isError, exit 0). |
-| 18 | Session state | `call draw open ...` then `call draw read` without `board` | 0 | rough. With `MCP_NO_DAEMON=1` every call is a new MCP session, so `open` never carries over (`no board is open`). With the daemon it does carry over. The same command sequence behaves differently depending on the mode. |
-| 19 | Skills | `skills draw`; `skill draw draw`; `skill draw draw limits.md` | 0 | pass. 19 skills, verified. Through soul: `does not advertise the skills extension` (metamcp drops it). |
-| 20 | Resource read | `read draw skill://draw/limits.md`, `draw://boards/mcp-cli/inbox`, `ui://draw/board.html`, `skill://library/agent-card/SKILL.md` | 0 | pass direct. Through soul: every URI fails `Unknown resource` (exit 2, clean message), even ones metamcp lists. That is a metamcp bug. |
-| 21 | List resources, templates, prompts | `resources draw`, `prompts draw` | 1 | **fail** (missing). Parsed as an ambiguous `<server> <tool>`. There is no way to discover resources or prompts from the CLI. |
-| 22 | Daemon | default mode, `info` and `call` | 0 | pass for draw (warm call 222 ms). Soul's warm `info` stays at 13 s because the daemon does not cache `tools/list`. |
+| #   | Experiment                         | Command (abridged)                                                                                                               | Exit      | Verdict                                                                                                                                                                                                                    |
+| --- | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | List servers and tools             | `mcp-cli -c cfg.json`                                                                                                            | 0         | pass. Unauthenticated draw shows `<auth required: run 'mcp-cli auth login draw'>`. After login: draw's instructions, `Skills: 19`, 21 tools. Tool order follows the server, so soul's order changes between runs.          |
+| 2   | Server info and instructions       | `info draw`                                                                                                                      | 0         | pass. Full instructions (1293 chars) and the skill count are printed.                                                                                                                                                      |
+| 3   | Tool schema                        | `info draw read`; `info soul` summary                                                                                            | 0         | rough. The summary renders `anyOf` as `area (any, optional)` and hides enums and defaults. The full schema view is fine.                                                                                                   |
+| 4   | grep                               | `grep 'draw__*'`; `grep read`                                                                                                    | 0         | pass. Matches tool names only, as documented. Each line includes the description without `-d`. `grep` waits for every server (13 s with soul in config).                                                                   |
+| 5   | OAuth login                        | `auth login draw`                                                                                                                | 1, then 0 | rough. See "OAuth" below.                                                                                                                                                                                                  |
+| 6   | Auth status                        | `auth status draw`                                                                                                               | 0         | rough. Prints `not authenticated` with exit 0, so a script cannot branch on it.                                                                                                                                            |
+| 7   | Read-only call                     | `call draw read '{"boards":true,"limit":3}'`; `read` frame `plan` with `"board":"mcp-cli"`                                       | 0         | pass.                                                                                                                                                                                                                      |
+| 8   | Write call                         | `call draw draw '{"board":"mcp-cli","ops":[...]}'` (rectangle + "via mcp-cli" in frame `cli-lab`)                                | 0         | pass. seq 157. Second write via daemon and stdin: seq 161.                                                                                                                                                                 |
+| 9   | Tool error result                  | `call draw open '{"boardName":"mcp-cli"}'` (no avatar); `call soul draw__read '{"guide":"nope"}'`                                | **0**     | **fail**. The server returns `isError: true`; the CLI prints the error text to **stdout** and exits 0.                                                                                                                     |
+| 10  | Image result                       | `call draw read '{"board":"mcp-cli","area":{"frame":"cli-lab"},"as":"image"}'`                                                   | 0         | **fail**. The server returns `[image/png 82 KB, text 728 chars]`; the CLI prints only the text, with no sign that an image was dropped. An image-only result would dump the whole result as JSON with base64.              |
+| 11  | Large text                         | `read` board `as:"text","detail":"json","maxLines":2000`                                                                         | 0         | pass. The server pages at about 24 KB (`427 more; pass offset=35`); the CLI prints it intact.                                                                                                                              |
+| 12  | stdin and target forms             | `echo '{...}' \| call soul draw__read`, `... -`, `call soul/draw__read '{...}'`                                                  | 0         | pass.                                                                                                                                                                                                                      |
+| 13  | Bad JSON                           | `call soul draw__read '{guide:limits}'`                                                                                          | 1         | pass. `INVALID_JSON_ARGUMENTS` with parse detail and a hint.                                                                                                                                                               |
+| 14  | Bad arguments                      | `'{"bogus":1}'`, `'{"guide":"nope"}'`                                                                                            | 0         | rough. There is no client-side schema check. The server's validation error arrives as `isError` and hits bug 1.                                                                                                            |
+| 15  | Unknown tool                       | `call soul draw__nope '{}'`; `call draw nope '{}'`                                                                               | 2         | rough. Direct: good `TOOL_NOT_FOUND` with the tool list. Through soul: `TOOL_EXECUTION_FAILED` with "Check tool arguments match the expected schema" (wrong suggestion), and 22 s (see bug 3).                             |
+| 16  | Unknown server                     | `call nosuch x '{}'`                                                                                                             | 1         | pass. The suggestion `Use one of: mcp-cli soul` reads like a command.                                                                                                                                                      |
+| 17  | Empty stdin                        | `call soul draw__read < /dev/null`                                                                                               | 0         | rough. Sends `{}` silently; the server answers `no board is open` (isError, exit 0).                                                                                                                                       |
+| 18  | Session state                      | `call draw open ...` then `call draw read` without `board`                                                                       | 0         | rough. With `MCP_NO_DAEMON=1` every call is a new MCP session, so `open` never carries over (`no board is open`). With the daemon it does carry over. The same command sequence behaves differently depending on the mode. |
+| 19  | Skills                             | `skills draw`; `skill draw draw`; `skill draw draw limits.md`                                                                    | 0         | pass. 19 skills, verified. Through soul: `does not advertise the skills extension` (metamcp drops it).                                                                                                                     |
+| 20  | Resource read                      | `read draw skill://draw/limits.md`, `draw://boards/mcp-cli/inbox`, `ui://draw/board.html`, `skill://library/agent-card/SKILL.md` | 0         | pass direct. Through soul: every URI fails `Unknown resource` (exit 2, clean message), even ones metamcp lists. That is a metamcp bug.                                                                                     |
+| 21  | List resources, templates, prompts | `resources draw`, `prompts draw`                                                                                                 | 1         | **fail** (missing). Parsed as an ambiguous `<server> <tool>`. There is no way to discover resources or prompts from the CLI.                                                                                               |
+| 22  | Daemon                             | default mode, `info` and `call`                                                                                                  | 0         | pass for draw (warm call 222 ms). Soul's warm `info` stays at 13 s because the daemon does not cache `tools/list`.                                                                                                         |
 
 ## Top bugs, ranked
 
@@ -77,11 +81,13 @@ Only `main` was tested, so the command names are the old ones (`info`, `read`, `
 - Capabilities:
 
 ```json
-{"experimental":{"claude/channel":{}},
- "prompts":{"listChanged":true},
- "resources":{"subscribe":true,"listChanged":true},
- "tools":{"listChanged":true},
- "extensions":{"io.modelcontextprotocol/skills":{}}}
+{
+  "experimental": { "claude/channel": {} },
+  "prompts": { "listChanged": true },
+  "resources": { "subscribe": true, "listChanged": true },
+  "tools": { "listChanged": true },
+  "extensions": { "io.modelcontextprotocol/skills": {} }
+}
 ```
 
 - Missing: `completions`, `logging`. Both `completion/complete` and `logging/setLevel` return `Method not found`. `ping` works (100 ms).
@@ -93,10 +99,10 @@ Only `main` was tested, so the command names are the old ones (`info`, `read`, `
 
 ## Latency (median of 3, ms)
 
-| Route | cold `info` | warm `info` (daemon) | cold `call` | warm `call` (daemon) |
-|---|---|---|---|---|
-| direct draw | 1114 | 370 | 1158 | 222 |
-| soul (metamcp) | 12618 | 13007 | 12310 | 285 |
+| Route          | cold `info` | warm `info` (daemon) | cold `call` | warm `call` (daemon) |
+| -------------- | ----------- | -------------------- | ----------- | -------------------- |
+| direct draw    | 1114        | 370                  | 1158        | 222                  |
+| soul (metamcp) | 12618       | 13007                | 12310       | 285                  |
 
 - Direct connect (Cloudflare Access + OAuth): about 1.9 s in a raw SDK probe. Draw `ping`: 100 ms.
 - Soul: a raw SDK connect takes 62 ms, but the first request on a session and every `tools/list` take about 12 s inside metamcp (the same for tools of other servers). The CLI adds almost nothing: only 0.25 s of CPU.
