@@ -1,6 +1,7 @@
 /**
  * Connecting to a server that accepts the socket and never answers must fail within the
- * default connect timeout (30s), not MCP_TIMEOUT (30 min). Slow by design.
+ * connect timeout, not MCP_TIMEOUT (30 min). The 30s default is a unit test of
+ * getConnectTimeoutMs (tests/shared.test.ts); here MCP_CONNECT_TIMEOUT=2 keeps it fast.
  */
 
 import { afterAll, beforeAll, expect, test } from 'bun:test';
@@ -30,9 +31,10 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-test('a silent HTTP server fails after the default connect timeout', async () => {
+test('a silent HTTP server fails after the connect timeout', async () => {
   const env: Record<string, string | undefined> = { ...process.env, MCP_NO_DAEMON: '1' };
-  for (const key of ['MCP_TIMEOUT', 'MCP_CONNECT_TIMEOUT', 'MCP_MAX_RETRIES']) delete env[key];
+  for (const key of ['MCP_TIMEOUT', 'MCP_MAX_RETRIES']) delete env[key];
+  env.MCP_CONNECT_TIMEOUT = '2';
 
   const started = Date.now();
   const result = await $`bun run ${cli} -c ${join(dir, 'mcp_servers.json')} ls`
@@ -42,8 +44,8 @@ test('a silent HTTP server fails after the default connect timeout', async () =>
   const elapsed = Date.now() - started;
 
   expect(result.stdout.toString()).toMatch(
-    /silent\s+file\s+http\s+-\s+error: Connection timed out after 30s/
+    /silent\s+file\s+http\s+-\s+error: Connection timed out after 2s/
   );
-  expect(elapsed).toBeGreaterThan(29_000);
-  expect(elapsed).toBeLessThan(50_000);
-}, 70_000);
+  expect(elapsed).toBeGreaterThan(1_900);
+  expect(elapsed).toBeLessThan(20_000);
+}, 30_000);

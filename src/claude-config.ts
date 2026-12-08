@@ -121,18 +121,28 @@ function findProjectEntry(
 /**
  * The checkout a git root belongs to: for a linked worktree (`.git` is a file pointing
  * into `<main>/.git/worktrees/<name>`, which has a `commondir`), the main checkout's
- * root; otherwise the root itself (a submodule's `.git` file has no `commondir`)
+ * root; otherwise the root itself (a submodule's `.git` file has no `commondir`).
+ *
+ * The `.git` file and everything it points at may be forged (an unpacked archive or a
+ * synced folder can hold any `.git` file), so the main checkout's key is used only when
+ * the admin dir really is `<main>/.git/worktrees/<name>` and its `gitdir` backlink, which
+ * lives inside the main repository, names this very worktree. Anything else fails closed
+ * to the root itself.
  */
 function mainCheckoutRoot(gitRoot: string): string {
   try {
     const dotGit = join(gitRoot, '.git');
     const match = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, 'utf8'));
     if (!match) return gitRoot;
-    const gitDir = resolve(gitRoot, match[1].trim());
-    const common = resolve(gitDir, readFileSync(join(gitDir, 'commondir'), 'utf8').trim());
-    return basename(common) === '.git' ? realDir(dirname(common)) : gitRoot;
+    const gitDir = realDir(resolve(gitRoot, match[1].trim()));
+    const common = realDir(resolve(gitDir, readFileSync(join(gitDir, 'commondir'), 'utf8').trim()));
+    if (basename(common) !== '.git') return gitRoot;
+    if (dirname(gitDir) !== join(common, 'worktrees')) return gitRoot;
+    const backlink = readFileSync(join(gitDir, 'gitdir'), 'utf8').trim();
+    if (realDir(resolve(gitDir, backlink)) !== realDir(dotGit)) return gitRoot;
+    return dirname(common);
   } catch {
-    return gitRoot; // a .git directory (EISDIR), or no commondir: not a linked worktree
+    return gitRoot; // a .git directory (EISDIR), or no commondir/gitdir: not a linked worktree
   }
 }
 
@@ -210,22 +220,6 @@ export function discoverClaudeConfig(cwd = process.cwd()): ClaudeDiscovery {
 
   // Approval settings. User settings and the claude.json project entry always count.
   // A project's own .claude/settings{,.local}.json is committed with the repo, so (as in
-  // Claude Code) its approvals count only once the folder is trusted; otherwise a cloned
-  // repo could approve its own .mcp.json commands. Its disables always count.
-  const userSettings = [
-    join(claudeConfigDir(), 'settings.json'),
-    join(claudeConfigDir(), 'settings.local.json'),
-  ].map((path) => readJson(path, 'settings', searched));
-  const approving = userSettings.filter((s): s is Record<string, unknown> => s !== undefined);
-  const disabling = [...approving];
-  if (local) {
-    approving.push(local);
-    disabling.push(local);
-  }
-
-  const key = trustKey(dirs);
-  const trusted = isTrusted(claude?.projects, key);
-  for (const dir of new Set([...mcpJson{,.local}.json is committed with the repo, so (as in
   // Claude Code) its approvals count only once the folder is trusted; otherwise a cloned
   // repo could approve its own .mcp.json commands. Its disables always count.
   const userSettings = [

@@ -464,7 +464,9 @@ Otherwise `mcp` merges these sources. On a name clash the first wins, mirroring 
   the `~/.claude.json` project entry. A repo's own `.claude/settings.json` and
   `.claude/settings.local.json` count only once you have accepted Claude Code's trust dialog
   for that repository: `projects["<git root>"].hasTrustDialogAccepted` in `~/.claude.json`
-  (the main checkout's root for a worktree; the folder itself outside a repository). As in
+  (the main checkout's root for a linked worktree, only when the main repository's own
+  `worktrees/<name>/gitdir` record points back at it, so a hand-made `.git` file cannot
+  borrow another repo's trust; the folder itself outside a repository). As in
   Claude Code, trusting a parent folder does not count, so a repo cloned under a trusted
   folder cannot approve its own commands. Others
   show as `unapproved` in `mcp ls -a`; `disabledMcpjsonServers` marks them `disabled`.
