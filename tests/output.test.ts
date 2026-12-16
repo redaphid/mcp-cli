@@ -5,9 +5,10 @@
 import { describe, test, expect } from 'bun:test';
 
 import {
-  formatServerList,
-  formatSearchResults,
-  formatToolSchema,
+  applyTemplate,
+  formatObject,
+  formatRows,
+  formatTable,
   formatToolResult,
   formatJson,
   formatError,
@@ -17,102 +18,61 @@ import {
 process.env.NO_COLOR = '1';
 
 describe('output', () => {
-  describe('formatServerList', () => {
-    test('formats servers with tools', () => {
-      const servers = [
-        {
-          name: 'github',
-          tools: [
-            { name: 'search', description: 'Search repos', inputSchema: {} },
-            { name: 'clone', description: 'Clone repo', inputSchema: {} },
-          ],
-        },
-        {
-          name: 'filesystem',
-          tools: [{ name: 'read_file', description: 'Read file', inputSchema: {} }],
-        },
-      ];
+  describe('formatTable', () => {
+    const columns = [
+      { header: 'NAME', value: (row: { name: string; desc: string }) => row.name },
+      {
+        header: 'DESCRIPTION',
+        value: (row: { name: string; desc: string }) => row.desc,
+        truncate: 8,
+      },
+    ];
+    const rows = [
+      { name: 'a', desc: 'short' },
+      { name: 'longer', desc: 'a long description' },
+    ];
 
-      const output = formatServerList(servers, false);
-      expect(output).toContain('github');
-      expect(output).toContain('search');
-      expect(output).toContain('clone');
-      expect(output).toContain('filesystem');
-      expect(output).toContain('read_file');
+    test('pads columns docker-style and truncates', () => {
+      expect(formatTable(rows, columns).split('\n')).toEqual([
+        'NAME     DESCRIPTION',
+        'a        short',
+        'longer   a long …',
+      ]);
     });
 
-    test('includes descriptions when requested', () => {
-      const servers = [
-        {
-          name: 'test',
-          tools: [{ name: 'tool1', description: 'A test tool', inputSchema: {} }],
-        },
-      ];
+    test('--no-trunc keeps full values', () => {
+      expect(formatTable(rows, columns, true)).toContain('a long description');
+    });
 
-      const withDesc = formatServerList(servers, true);
-      expect(withDesc).toContain('A test tool');
-
-      const withoutDesc = formatServerList(servers, false);
-      expect(withoutDesc).not.toContain('A test tool');
+    test('prints only headers when empty', () => {
+      expect(formatTable([], columns)).toBe('NAME   DESCRIPTION');
     });
   });
 
-  describe('formatSearchResults', () => {
-    test('formats search results', () => {
-      const results = [
-        {
-          server: 'github',
-          tool: { name: 'search', description: 'Search', inputSchema: {} },
-        },
-        {
-          server: 'fs',
-          tool: { name: 'find', description: 'Find files', inputSchema: {} },
-        },
-      ];
+  describe('formatRows and templates', () => {
+    const columns = [{ header: 'NAME', value: (row: { name: string }) => row.name }];
+    const rows = [
+      { name: 'x', nested: { n: 1 } },
+      { name: 'y', nested: { n: 2 } },
+    ];
 
-      const output = formatSearchResults(results);
-      expect(output).toContain('github');
-      expect(output).toContain('search');
-      expect(output).toContain('fs');
-      expect(output).toContain('find');
+    test('json prints the rows', () => {
+      expect(JSON.parse(formatRows(rows, columns, { format: 'json' }))).toEqual(rows);
     });
 
-    test('always includes descriptions when available', () => {
-      const results = [
-        {
-          server: 'test',
-          tool: {
-            name: 'tool',
-            description: 'Tool description',
-            inputSchema: {},
-          },
-        },
-      ];
-
-      const output = formatSearchResults(results);
-      expect(output).toContain('Tool description');
+    test('a template prints one line per row', () => {
+      expect(formatRows(rows, columns, { format: '{{.name}}={{ .nested.n }}' })).toBe('x=1\ny=2');
     });
-  });
 
-  describe('formatToolSchema', () => {
-    test('formats tool with schema', () => {
-      const tool = {
-        name: 'search_repos',
-        description: 'Search GitHub repositories',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            query: { type: 'string' },
-          },
-          required: ['query'],
-        },
-      };
+    test('a bare field path works like a template', () => {
+      expect(applyTemplate('nested', rows[0])).toBe('{"n":1}');
+      expect(applyTemplate('.name', rows[0])).toBe('x');
+      expect(applyTemplate('missing.path', rows[0])).toBe('');
+    });
 
-      const output = formatToolSchema('github', tool);
-      expect(output).toContain('search_repos');
-      expect(output).toContain('github');
-      expect(output).toContain('Search GitHub');
-      expect(output).toContain('query');
+    test('formatObject defaults to JSON', () => {
+      expect(JSON.parse(formatObject({ a: 1 }))).toEqual({ a: 1 });
+      expect(formatObject({ a: [1, 2] }, '{{.a.1}}')).toBe('2');
     });
   });
 

@@ -16,7 +16,7 @@ export function authError(serverName: string): Error {
       code: ErrorCode.AUTH_ERROR,
       type: 'AUTH_ERROR',
       message: `Authentication is required for server "${serverName}"`,
-      suggestion: `Run 'mcp-cli auth login ${serverName}' to authenticate`,
+      suggestion: `Run 'mcp auth login ${serverName}' to authenticate`,
     })
   );
   (error as Error & { code: ErrorCode }).code = ErrorCode.AUTH_ERROR;

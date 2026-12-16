@@ -1,91 +1,59 @@
 /**
- * Call command - Execute a tool with arguments
+ * `mcp call <server> <tool> [json|-]`: execute a tool
  *
  * Output behavior:
  * - Default: Raw text content to stdout (CLI-friendly)
  * - Errors always go to stderr
  */
 
-import { type McpConnection, getConnection, getTimeoutMs, safeClose } from '../client.js';
-import {
-  type McpServersConfig,
-  type ServerConfig,
-  getServerConfig,
-  loadConfig,
-} from '../config.js';
+import { type McpConnection, getTimeoutMs, safeClose } from '../client.js';
 import {
   ErrorCode,
   formatCliError,
   invalidJsonArgsError,
-  invalidTargetError,
   serverConnectionError,
   toolExecutionError,
   toolNotFoundError,
 } from '../errors.js';
 import { formatToolResult } from '../output.js';
+import { type CommandOptions, connect, getServerConfigOrExit, loadConfigOrExit } from './shared.js';
 
-export interface CallOptions {
-  target: string; // "server/tool"
-  args?: string; // JSON arguments
-  configPath?: string;
+export interface CallTarget {
+  server: string;
+  tool: string;
+  /** Inline JSON arguments; '-' reads stdin; undefined reads stdin when it is piped */
+  json?: string;
 }
 
-/**
- * Parse target into server and tool name
- */
-function parseTarget(target: string): { server: string; tool: string } {
-  const slashIndex = target.indexOf('/');
-  if (slashIndex === -1) {
-    throw new Error(formatCliError(invalidTargetError(target)));
-  }
-  return {
-    server: target.substring(0, slashIndex),
-    tool: target.substring(slashIndex + 1),
-  };
-}
+async function readStdin(): Promise<string> {
+  // Read from stdin with timeout - use timer cleanup to prevent memory leak
+  const timeoutMs = getTimeoutMs();
+  const chunks: Buffer[] = [];
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
 
-/**
- * Parse JSON arguments from string or stdin
- */
-async function parseArgs(argsString?: string): Promise<Record<string, unknown>> {
-  let jsonString: string;
-
-  if (argsString) {
-    jsonString = argsString;
-  } else if (!process.stdin.isTTY) {
-    // Read from stdin with timeout - use timer cleanup to prevent memory leak
-    const timeoutMs = getTimeoutMs();
-    const chunks: Buffer[] = [];
-    let timeoutId: ReturnType<typeof setTimeout> | undefined;
-
-    const readPromise = (async () => {
-      for await (const chunk of process.stdin) {
-        chunks.push(chunk);
-      }
-      return Buffer.concat(chunks).toString('utf-8').trim();
-    })();
-
-    const timeoutPromise = new Promise<string>((_, reject) => {
-      timeoutId = setTimeout(
-        () => reject(new Error(`stdin read timed out after ${timeoutMs}ms`)),
-        timeoutMs
-      );
-    });
-
-    try {
-      jsonString = await Promise.race([readPromise, timeoutPromise]);
-    } finally {
-      if (timeoutId) clearTimeout(timeoutId);
+  const readPromise = (async () => {
+    for await (const chunk of process.stdin) {
+      chunks.push(chunk);
     }
-  } else {
-    // No arguments provided
-    return {};
-  }
+    return Buffer.concat(chunks).toString('utf-8').trim();
+  })();
 
-  if (!jsonString) {
-    return {};
-  }
+  const timeoutPromise = new Promise<string>((_, reject) => {
+    timeoutId = setTimeout(
+      () => reject(new Error(`stdin read timed out after ${timeoutMs}ms`)),
+      timeoutMs
+    );
+  });
 
+  try {
+    return await Promise.race([readPromise, timeoutPromise]);
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+}
+
+function parseJson(jsonString: string): Record<string, unknown> {
+  if (!jsonString) return {};
   try {
     return JSON.parse(jsonString);
   } catch (e) {
@@ -95,41 +63,59 @@ async function parseArgs(argsString?: string): Promise<Record<string, unknown>> 
 }
 
 /**
- * Execute the call command
+ * Parse `--arg key=value` pairs. A value that parses as JSON is used as JSON
+ * (`n=5` is a number, `on=true` a boolean); anything else is a string.
  */
-export async function callCommand(options: CallOptions): Promise<void> {
-  let config: McpServersConfig;
+export function parseArgPairs(pairs: string[]): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  for (const pair of pairs) {
+    const eq = pair.indexOf('=');
+    if (eq <= 0) {
+      throw new Error(
+        formatCliError({
+          code: ErrorCode.CLIENT_ERROR,
+          type: 'INVALID_ARGUMENT',
+          message: `Invalid --arg: ${JSON.stringify(pair)}`,
+          suggestion: `Use --arg key=value, e.g. --arg path=./README.md`,
+        })
+      );
+    }
+    const key = pair.slice(0, eq);
+    const raw = pair.slice(eq + 1);
+    try {
+      result[key] = JSON.parse(raw);
+    } catch {
+      result[key] = raw;
+    }
+  }
+  return result;
+}
 
-  try {
-    config = await loadConfig(options.configPath);
-  } catch (error) {
-    console.error((error as Error).message);
-    process.exit(ErrorCode.CLIENT_ERROR);
+/**
+ * Resolve tool arguments from inline JSON, stdin, and --arg pairs (which win)
+ */
+async function resolveArgs(
+  json: string | undefined,
+  argPairs: string[]
+): Promise<Record<string, unknown>> {
+  let base: Record<string, unknown> = {};
+  if (json !== undefined && json !== '-') {
+    base = parseJson(json);
+  } else if (json === '-' || (argPairs.length === 0 && !process.stdin.isTTY)) {
+    base = parseJson(await readStdin());
   }
 
-  let serverName: string;
-  let toolName: string;
+  return { ...base, ...parseArgPairs(argPairs) };
+}
 
-  try {
-    const parsed = parseTarget(options.target);
-    serverName = parsed.server;
-    toolName = parsed.tool;
-  } catch (error) {
-    console.error((error as Error).message);
-    process.exit(ErrorCode.CLIENT_ERROR);
-  }
-
-  let serverConfig: ServerConfig;
-  try {
-    serverConfig = getServerConfig(config, serverName);
-  } catch (error) {
-    console.error((error as Error).message);
-    process.exit(ErrorCode.CLIENT_ERROR);
-  }
+export async function callCommand(target: CallTarget, options: CommandOptions): Promise<void> {
+  const { server: serverName, tool: toolName } = target;
+  const config = await loadConfigOrExit(options.configPath);
+  getServerConfigOrExit(config, serverName);
 
   let args: Record<string, unknown>;
   try {
-    args = await parseArgs(options.args);
+    args = await resolveArgs(target.json, options.argPairs);
   } catch (error) {
     console.error((error as Error).message);
     process.exit(ErrorCode.CLIENT_ERROR);
@@ -138,7 +124,7 @@ export async function callCommand(options: CallOptions): Promise<void> {
   let connection: McpConnection;
 
   try {
-    connection = await getConnection(serverName, serverConfig, config.configPath);
+    connection = await connect(config, serverName);
   } catch (error) {
     if ((error as { code?: ErrorCode }).code === ErrorCode.AUTH_ERROR) {
       console.error((error as Error).message);
@@ -152,7 +138,6 @@ export async function callCommand(options: CallOptions): Promise<void> {
     const result = await connection.callTool(toolName, args);
 
     // Extract text content from MCP response for CLI-friendly output
-    // Uses formatToolResult which extracts text from MCP content array
     console.log(formatToolResult(result));
   } catch (error) {
     if ((error as { code?: ErrorCode }).code === ErrorCode.AUTH_ERROR) {

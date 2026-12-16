@@ -2,9 +2,6 @@
  * Output formatting utilities
  */
 
-import type { ToolInfo } from './client.js';
-import type { ServerConfig } from './config.js';
-import { isHttpServer } from './config.js';
 import type { Skill } from './skills.js';
 
 // ANSI color codes
@@ -14,9 +11,6 @@ const colors = {
   dim: '\x1b[2m',
   cyan: '\x1b[36m',
   green: '\x1b[32m',
-  yellow: '\x1b[33m',
-  blue: '\x1b[34m',
-  magenta: '\x1b[35m',
 };
 
 /**
@@ -34,65 +28,99 @@ function color(text: string, colorCode: string): string {
   return `${colorCode}${text}${colors.reset}`;
 }
 
+// ============================================================================
+// Tables and --format
+// ============================================================================
+
+export interface Column<Row> {
+  header: string;
+  value: (row: Row) => string;
+  /** Truncate to this many characters unless --no-trunc */
+  truncate?: number;
+}
+
+/** First line of a text, whitespace collapsed */
+export function oneLine(text: string | undefined): string {
+  return (text ?? '').split('\n')[0].replace(/\s+/g, ' ').trim();
+}
+
+/** Shorten to `max` characters, ending in an ellipsis */
+export function truncate(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
 /**
- * Format server list for display
+ * Docker-style table: upper-case headers, columns padded and separated by three spaces
  */
-export function formatServerList(
-  servers: Array<{ name: string; tools: ToolInfo[]; instructions?: string; skillCount?: number }>,
-  withDescriptions: boolean
+export function formatTable<Row>(rows: Row[], columns: Column<Row>[], noTrunc = false): string {
+  const cells = rows.map((row) =>
+    columns.map((column) => {
+      const value = column.value(row);
+      return column.truncate && !noTrunc ? truncate(value, column.truncate) : value;
+    })
+  );
+  const widths = columns.map((column, i) =>
+    Math.max(column.header.length, ...cells.map((line) => line[i].length))
+  );
+  const render = (line: string[]) =>
+    line
+      .map((cell, i) => (i === line.length - 1 ? cell : cell.padEnd(widths[i])))
+      .join('   ')
+      .trimEnd();
+  return [render(columns.map((column) => column.header)), ...cells.map(render)].join('\n');
+}
+
+/** Read a dotted field path (`a.b.0`) from a value */
+export function getPath(value: unknown, path: string): unknown {
+  let current = value;
+  for (const key of path.split('.').filter(Boolean)) {
+    if (current === null || typeof current !== 'object') return undefined;
+    current = (current as Record<string, unknown>)[key];
+  }
+  return current;
+}
+
+function renderValue(value: unknown): string {
+  if (value === undefined || value === null) return '';
+  return typeof value === 'string' ? value : JSON.stringify(value);
+}
+
+/**
+ * Apply a --format template to a value: `{{.field.path}}` placeholders, as in
+ * docker's Go templates (field paths only), or a bare field path such as `name`
+ */
+export function applyTemplate(template: string, value: unknown): string {
+  if (!template.includes('{{')) return renderValue(getPath(value, template.replace(/^\./, '')));
+  return template.replace(/\{\{\s*\.?([\w.-]*)\s*\}\}/g, (_match, path: string) =>
+    renderValue(getPath(value, path))
+  );
+}
+
+/**
+ * Print rows as a table (default), JSON (`--format json`) or a per-row template
+ */
+export function formatRows<Row>(
+  rows: Row[],
+  columns: Column<Row>[],
+  options: { format?: string; noTrunc?: boolean }
 ): string {
-  const lines: string[] = [];
-
-  for (const server of servers) {
-    lines.push(color(server.name, colors.bold + colors.cyan));
-
-    // Show instructions if available (first line only in list view, or all if short)
-    if (server.instructions) {
-      const instructionLines = server.instructions.split('\n');
-      const firstLine = instructionLines[0].slice(0, 100);
-      const suffix = instructionLines.length > 1 || instructionLines[0].length > 100 ? '...' : '';
-      lines.push(`  ${color(`Instructions: ${firstLine}${suffix}`, colors.dim)}`);
-    }
-
-    if (server.skillCount !== undefined) {
-      lines.push(
-        `  ${color(`Skills: ${server.skillCount} (mcp-cli skills ${server.name})`, colors.dim)}`
-      );
-    }
-
-    for (const tool of server.tools) {
-      if (withDescriptions && tool.description) {
-        lines.push(`  • ${tool.name} - ${color(tool.description, colors.dim)}`);
-      } else {
-        lines.push(`  • ${tool.name}`);
-      }
-    }
-
-    lines.push(''); // Empty line between servers
-  }
-
-  return lines.join('\n').trimEnd();
+  const { format } = options;
+  if (format === 'json') return formatJson(rows);
+  if (format && format !== 'table') return rows.map((row) => applyTemplate(format, row)).join('\n');
+  return formatTable(rows, columns, options.noTrunc);
 }
 
 /**
- * Format search results
+ * Print one object as JSON (default) or through a template
  */
-export function formatSearchResults(results: Array<{ server: string; tool: ToolInfo }>): string {
-  const lines: string[] = [];
-
-  for (const result of results) {
-    const server = color(result.server, colors.cyan);
-    const tool = color(result.tool.name, colors.green);
-    // Always show description if available (grep is for discovery)
-    if (result.tool.description) {
-      lines.push(`${server} ${tool} ${color(result.tool.description, colors.dim)}`);
-    } else {
-      lines.push(`${server} ${tool}`);
-    }
-  }
-
-  return lines.join('\n');
+export function formatObject(value: unknown, format?: string): string {
+  if (!format || format === 'json') return formatJson(value);
+  return applyTemplate(format, value);
 }
+
+// ============================================================================
+// Skills
+// ============================================================================
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -137,98 +165,9 @@ export function formatSkillList(
   return lines.join('\n').trimEnd();
 }
 
-/**
- * Format server details
- */
-export function formatServerDetails(
-  serverName: string,
-  config: ServerConfig,
-  tools: ToolInfo[],
-  withDescriptions = false,
-  instructions?: string,
-  skillCount?: number
-): string {
-  const lines: string[] = [];
-
-  lines.push(`${color('Server:', colors.bold)} ${color(serverName, colors.cyan)}`);
-
-  if (isHttpServer(config)) {
-    lines.push(`${color('Transport:', colors.bold)} HTTP`);
-    lines.push(`${color('URL:', colors.bold)} ${config.url}`);
-  } else {
-    lines.push(`${color('Transport:', colors.bold)} stdio`);
-    lines.push(
-      `${color('Command:', colors.bold)} ${config.command} ${(config.args || []).join(' ')}`
-    );
-  }
-
-  if (skillCount !== undefined) {
-    lines.push(
-      `${color('Skills:', colors.bold)} ${skillCount} ${color(`(mcp-cli skills ${serverName})`, colors.dim)}`
-    );
-  }
-
-  if (instructions) {
-    lines.push('');
-    lines.push(`${color('Instructions:', colors.bold)}`);
-    // Indent multi-line instructions
-    const indentedInstructions = instructions
-      .split('\n')
-      .map((line) => `  ${line}`)
-      .join('\n');
-    lines.push(indentedInstructions);
-  }
-
-  lines.push('');
-  lines.push(`${color(`Tools (${tools.length}):`, colors.bold)}`);
-
-  for (const tool of tools) {
-    lines.push(`  ${color(tool.name, colors.green)}`);
-    if (withDescriptions && tool.description) {
-      lines.push(`    ${color(tool.description, colors.dim)}`);
-    }
-
-    // Show parameters from schema
-    const schema = tool.inputSchema as {
-      properties?: Record<string, { type?: string; description?: string }>;
-      required?: string[];
-    };
-    if (schema.properties) {
-      lines.push(`    ${color('Parameters:', colors.yellow)}`);
-      for (const [name, prop] of Object.entries(schema.properties)) {
-        const required = schema.required?.includes(name) ? 'required' : 'optional';
-        const type = prop.type || 'any';
-        const desc = withDescriptions && prop.description ? ` - ${prop.description}` : '';
-        lines.push(`      • ${name} (${type}, ${required})${desc}`);
-      }
-    }
-    lines.push('');
-  }
-
-  return lines.join('\n').trimEnd();
-}
-
-/**
- * Format tool schema
- */
-export function formatToolSchema(serverName: string, tool: ToolInfo): string {
-  const lines: string[] = [];
-
-  lines.push(`${color('Tool:', colors.bold)} ${color(tool.name, colors.green)}`);
-  lines.push(`${color('Server:', colors.bold)} ${color(serverName, colors.cyan)}`);
-  lines.push('');
-
-  if (tool.description) {
-    lines.push(`${color('Description:', colors.bold)}`);
-    lines.push(`  ${tool.description}`);
-    lines.push('');
-  }
-
-  lines.push(`${color('Input Schema:', colors.bold)}`);
-  lines.push(JSON.stringify(tool.inputSchema, null, 2));
-
-  return lines.join('\n');
-}
+// ============================================================================
+// Tool results
+// ============================================================================
 
 /**
  * Format tool call result

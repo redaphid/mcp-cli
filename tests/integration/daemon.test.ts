@@ -50,7 +50,7 @@ describe('daemon', () => {
   test('does not expose resolved secrets in process arguments', async () => {
     const cliPath = join(import.meta.dir, '..', '..', 'src', 'index.ts');
 
-    const result = await $`bun run ${cliPath} -c ${configPath} info filesystem`
+    const result = await $`bun run ${cliPath} -c ${configPath} inspect filesystem`
       .env({ ...process.env, MCP_CLI_TEST_SECRET: canary, MCP_DEBUG: '1' })
       .nothrow()
       .quiet();
@@ -70,8 +70,8 @@ describe('daemon', () => {
     await $`bun build --compile ${entry} --outfile ${binary}`.quiet();
 
     const env = { ...process.env, MCP_CLI_TEST_SECRET: canary, MCP_DEBUG: '1' };
-    const first = await $`${binary} -c ${configPath} info compiled`.env(env).nothrow().quiet();
-    const second = await $`${binary} -c ${configPath} info compiled`.env(env).nothrow().quiet();
+    const first = await $`${binary} -c ${configPath} inspect compiled`.env(env).nothrow().quiet();
+    const second = await $`${binary} -c ${configPath} inspect compiled`.env(env).nothrow().quiet();
 
     expect(first.exitCode).toBe(0);
     expect(first.stderr.toString()).toContain('Using daemon connection');
@@ -89,14 +89,15 @@ describe('daemon', () => {
     const cliPath = join(import.meta.dir, '..', '..', 'src', 'index.ts');
     const env = { ...process.env, MCP_CLI_TEST_SECRET: canary, MCP_DEBUG: '1' };
 
-    const info = await $`bun run ${cliPath} -c ${configPath} -d info large`
+    const info = await $`bun run ${cliPath} -c ${configPath} -d inspect large`
       .env(env)
       .nothrow()
       .quiet();
 
     expect(info.stderr.toString()).toContain('Using daemon connection');
     expect(info.exitCode).toBe(0);
-    expect(info.stdout.toString()).toContain('Tools (300)');
+    const details = JSON.parse(info.stdout.toString());
+    expect(details.tools).toHaveLength(300);
     expect(info.stdout.toString()).toContain('café — ✓ ünïcödé');
 
     const text = 'é✓'.repeat(300_000);

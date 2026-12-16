@@ -81,7 +81,7 @@ describe('skills', () => {
 
     describe(`representative cases (${label})`, () => {
       test('lists skills across all pages', async () => {
-        const result = await run(['skills'], daemon);
+        const result = await run(['skill', 'ls'], daemon);
         expectDaemon(result, daemon);
         expect(result.exitCode).toBe(0);
         for (const name of ['alpha', 'bad-digest', 'bad-frontmatter', 'dupe', 'dynamic-skill']) {
@@ -95,21 +95,24 @@ describe('skills', () => {
       }, 60000);
 
       test('reads a skill by name', async () => {
-        const result = await run(['skill', 'skills', 'alpha'], daemon);
+        const result = await run(['skill', 'cat', 'skills', 'alpha'], daemon);
         expectDaemon(result, daemon);
         expect(result.exitCode).toBe(0);
         expect(result.stdout).toBe(ALPHA_MD);
       }, 60000);
 
       test('reads a supporting file', async () => {
-        const result = await run(['skill', 'skills', 'alpha', 'references/guide.md'], daemon);
+        const result = await run(
+          ['skill', 'cat', 'skills', 'alpha', 'references/guide.md'],
+          daemon
+        );
         expectDaemon(result, daemon);
         expect(result.exitCode).toBe(0);
         expect(result.stdout).toBe(ALPHA_GUIDE);
       }, 60000);
 
       test('rejects a skill with a wrong digest', async () => {
-        const result = await run(['skill', 'skills', 'bad-digest'], daemon);
+        const result = await run(['skill', 'cat', 'skills', 'bad-digest'], daemon);
         expectDaemon(result, daemon);
         expect(result.exitCode).toBe(2);
         expect(result.stdout).toBe('');
@@ -117,62 +120,63 @@ describe('skills', () => {
         expect(result.stderr).toContain('digest');
       }, 60000);
 
-      test('info shows the skill count only for skills servers', async () => {
-        const skills = await run(['info', 'skills'], daemon);
+      test('inspect shows the skill count only for skills servers', async () => {
+        const skills = await run(['inspect', 'skills'], daemon);
         expectDaemon(skills, daemon);
         expect(skills.exitCode).toBe(0);
-        expect(skills.stdout).toContain('Skills: 6 (mcp-cli skills skills)');
+        expect(JSON.parse(skills.stdout).skillCount).toBe(6);
 
-        const plain = await run(['info', 'plain'], daemon);
+        const plain = await run(['inspect', 'plain'], daemon);
         expect(plain.exitCode).toBe(0);
-        expect(plain.stdout).toContain('Server: plain');
-        expect(plain.stdout).not.toContain('Skills:');
+        const details = JSON.parse(plain.stdout);
+        expect(details.name).toBe('plain');
+        expect(details.skillCount).toBeUndefined();
       }, 60000);
     });
   }
 
   describe('no daemon', () => {
-    test('skills <server> shows file counts and dynamic', async () => {
-      const result = await run(['skills', 'skills']);
+    test('skill ls <server> shows file counts and dynamic', async () => {
+      const result = await run(['skill', 'ls', 'skills']);
       expect(result.exitCode).toBe(0);
       expect(result.stdout).toContain(`${ALPHA_URI} (2 files,`);
       expect(result.stdout).toContain(`${DYNAMIC_URI} (dynamic)`);
       expect(result.stdout).toContain(`${DUPE_ONE_URI} (1 file,`);
     }, 60000);
 
-    test('skills <server> without the extension reports it', async () => {
-      const result = await run(['skills', 'plain']);
+    test('skill ls <server> without the extension reports it', async () => {
+      const result = await run(['skill', 'ls', 'plain']);
       expect(result.exitCode).toBe(0);
       expect(result.stdout).toContain('does not advertise the skills extension');
     }, 60000);
 
     test('reads a skill by URI', async () => {
-      const result = await run(['skill', 'skills', ALPHA_URI]);
+      const result = await run(['skill', 'cat', 'skills', ALPHA_URI]);
       expect(result.exitCode).toBe(0);
       expect(result.stdout).toBe(ALPHA_MD);
     }, 60000);
 
     test('reads an unlisted skill by URI via skills/get', async () => {
-      const result = await run(['skill', 'skills', HIDDEN_URI]);
+      const result = await run(['skill', 'cat', 'skills', HIDDEN_URI]);
       expect(result.exitCode).toBe(0);
       expect(result.stdout).toBe(HIDDEN_MD);
     }, 60000);
 
     test('unlisted skill by name is not found', async () => {
-      const result = await run(['skill', 'skills', 'hidden']);
+      const result = await run(['skill', 'cat', 'skills', 'hidden']);
       expect(result.exitCode).toBe(1);
       expect(result.stderr).toContain('SKILL_NOT_FOUND');
     }, 60000);
 
     test('rejects a file missing from the skill resources', async () => {
-      const result = await run(['skill', 'skills', 'alpha', 'references/secret.md']);
+      const result = await run(['skill', 'cat', 'skills', 'alpha', 'references/secret.md']);
       expect(result.exitCode).toBe(2);
       expect(result.stdout).toBe('');
       expect(result.stderr).toContain('SKILL_VERIFICATION_FAILED');
     }, 60000);
 
     test('rejects a skill whose frontmatter differs from the listing', async () => {
-      const result = await run(['skill', 'skills', 'bad-frontmatter']);
+      const result = await run(['skill', 'cat', 'skills', 'bad-frontmatter']);
       expect(result.exitCode).toBe(2);
       expect(result.stdout).toBe('');
       expect(result.stderr).toContain('SKILL_VERIFICATION_FAILED');
@@ -180,7 +184,7 @@ describe('skills', () => {
     }, 60000);
 
     test('duplicate names are ambiguous', async () => {
-      const result = await run(['skill', 'skills', 'dupe']);
+      const result = await run(['skill', 'cat', 'skills', 'dupe']);
       expect(result.exitCode).toBe(1);
       expect(result.stderr).toContain('AMBIGUOUS_SKILL');
       expect(result.stderr).toContain(DUPE_ONE_URI);
@@ -188,43 +192,41 @@ describe('skills', () => {
     }, 60000);
 
     test('dynamic skills print content with an unverified notice', async () => {
-      const result = await run(['skill', 'skills', 'dynamic-skill']);
+      const result = await run(['skill', 'cat', 'skills', 'dynamic-skill']);
       expect(result.exitCode).toBe(0);
       expect(result.stdout).toBe(DYNAMIC_MD);
       expect(result.stderr).toContain('unverified');
     }, 60000);
 
     test('skill on a server without the extension fails', async () => {
-      const result = await run(['skill', 'plain', 'anything']);
+      const result = await run(['skill', 'cat', 'plain', 'anything']);
       expect(result.exitCode).toBe(1);
       expect(result.stderr).toContain('SKILLS_NOT_SUPPORTED');
-      expect(result.stderr).toContain('mcp-cli read');
+      expect(result.stderr).toContain('mcp resource cat plain');
     }, 60000);
 
-    test('read returns a plain resource', async () => {
-      const result = await run(['read', 'plain', 'note://hello']);
+    test('resource cat returns a plain resource', async () => {
+      const result = await run(['resource', 'cat', 'plain', 'note://hello']);
       expect(result.exitCode).toBe(0);
       expect(result.stdout).toBe(PLAIN_NOTE);
     }, 60000);
 
-    test('read returns unverified raw content', async () => {
-      const result = await run(['read', 'skills', 'skill://alpha/references/secret.md']);
+    test('resource cat returns unverified raw content', async () => {
+      const result = await run(['resource', 'cat', 'skills', 'skill://alpha/references/secret.md']);
       expect(result.exitCode).toBe(0);
       expect(result.stdout).toBe(ALPHA_SECRET);
     }, 60000);
 
-    test('read of a bad-digest skill still prints raw content', async () => {
-      const result = await run(['read', 'skills', BAD_DIGEST_URI]);
+    test('resource cat of a bad-digest skill still prints raw content', async () => {
+      const result = await run(['resource', 'cat', 'skills', BAD_DIGEST_URI]);
       expect(result.exitCode).toBe(0);
       expect(result.stdout).toContain('# Bad digest');
     }, 60000);
 
-    test('plain listing shows a Skills line only for skills servers', async () => {
-      const result = await run([]);
+    test('inspect --format reads the skill count', async () => {
+      const result = await run(['inspect', 'skills', '--format', '{{.skillCount}}']);
       expect(result.exitCode).toBe(0);
-      const lines = result.stdout.split('\n');
-      const skillsLines = lines.filter((line) => line.includes('Skills: '));
-      expect(skillsLines).toEqual(['  Skills: 6 (mcp-cli skills skills)']);
+      expect(result.stdout.trim()).toBe('6');
     }, 60000);
   });
 });

@@ -63,6 +63,21 @@ describe('config', () => {
       expect((config.mcpServers.test as any).command).toBe('echo');
     });
 
+    test('rejects a server name that would leave the socket dir', async () => {
+      const configPath = join(tempDir, 'mcp_servers.json');
+      await writeFile(
+        configPath,
+        JSON.stringify({ mcpServers: { '../../escape': { command: 'echo' } } })
+      );
+      await expect(loadConfig(configPath)).rejects.toThrow('Invalid server name');
+    });
+
+    test('rejects a server name with a backslash', async () => {
+      const configPath = join(tempDir, 'mcp_servers.json');
+      await writeFile(configPath, JSON.stringify({ mcpServers: { 'a\\b': { command: 'echo' } } }));
+      await expect(loadConfig(configPath)).rejects.toThrow('Invalid server name');
+    });
+
     test('throws on missing config file', async () => {
       const configPath = join(tempDir, 'nonexistent.json');
       await expect(loadConfig(configPath)).rejects.toThrow('not found');
