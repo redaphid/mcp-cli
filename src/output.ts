@@ -21,10 +21,10 @@ function shouldColorize(): boolean {
 }
 
 /**
- * Apply color if terminal supports it
+ * Apply color if terminal supports it; `enabled` lets a caller opt out for byte estimates
  */
-function color(text: string, colorCode: string): string {
-  if (!shouldColorize()) return text;
+function color(text: string, colorCode: string, enabled = shouldColorize()): string {
+  if (!enabled) return text;
   return `${colorCode}${text}${colors.reset}`;
 }
 
@@ -137,6 +137,28 @@ function formatSkillFiles(skill: Skill): string {
 }
 
 /**
+ * The two lines `skill ls` prints for one skill. `colorize` defaults to the terminal
+ * state; a byte-cost estimate passes `false` so it reads the plain, piped text a model sees.
+ */
+export function formatSkillEntry(
+  skill: Skill,
+  withFiles = false,
+  colorize = shouldColorize()
+): string {
+  const description = skill.frontmatter.description.replace(/\s+/g, ' ').trim();
+  const board = skillBoard(skill);
+  const files = withFiles
+    ? ` (${board ? `board ${board}, ` : ''}${formatSkillFiles(skill)})`
+    : board
+      ? ` (board ${board})`
+      : '';
+  return [
+    `  • ${color(skillRef(skill), colors.green, colorize)} - ${description}`,
+    `    ${color(`${skill.uri}${files}`, colors.dim, colorize)}`,
+  ].join('\n');
+}
+
+/**
  * Format skills grouped by server; `withFiles` adds file count and total size
  */
 export function formatSkillList(
@@ -153,15 +175,7 @@ export function formatSkillList(
     }
 
     for (const skill of server.skills) {
-      const description = skill.frontmatter.description.replace(/\s+/g, ' ').trim();
-      const board = skillBoard(skill);
-      const files = withFiles
-        ? ` (${board ? `board ${board}, ` : ''}${formatSkillFiles(skill)})`
-        : board
-          ? ` (board ${board})`
-          : '';
-      lines.push(`  • ${color(skillRef(skill), colors.green)} - ${description}`);
-      lines.push(`    ${color(`${skill.uri}${files}`, colors.dim)}`);
+      lines.push(formatSkillEntry(skill, withFiles));
     }
 
     lines.push('');
