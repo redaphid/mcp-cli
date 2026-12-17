@@ -23,7 +23,12 @@ import {
 } from './commands/primitives.js';
 import { serverLsCommand } from './commands/servers.js';
 import type { CommandOptions } from './commands/shared.js';
-import { resourceCatCommand, skillCommand, skillsCommand } from './commands/skills.js';
+import {
+  resourceCatCommand,
+  skillCommand,
+  skillSearchCommand,
+  skillsCommand,
+} from './commands/skills.js';
 import { toolLsCommand } from './commands/tools.js';
 import {
   type CliError,
@@ -262,6 +267,23 @@ export const COMMANDS: CommandSpec[] = [
     summary: 'List skills servers publish (MCP skills extension)',
     check: count(0, 1, 'server'),
     run: ({ args, options }) => skillsCommand({ server: args[0], configPath: options.configPath }),
+  },
+  {
+    name: 'skill search',
+    aliases: ['skill find'],
+    usage: 'skill search <query> [server] [-q] [--no-trunc] [--format table|json|<template>]',
+    summary: 'Rank skills by name then description (listing only, no fetch)',
+    flags: ['quiet', 'noTrunc', 'format'],
+    check: count(1, 2, 'query server'),
+    run: ({ args, options }) =>
+      skillSearchCommand({
+        query: args[0],
+        server: args[1],
+        configPath: options.configPath,
+        format: options.format,
+        quiet: options.quiet,
+        noTrunc: options.noTrunc,
+      }),
   },
   {
     name: 'skill cat',

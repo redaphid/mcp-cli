@@ -2,7 +2,7 @@
  * Output formatting utilities
  */
 
-import type { Skill } from './skills.js';
+import { type Skill, skillBoard, skillRef } from './skills.js';
 
 // ANSI color codes
 const colors = {
@@ -154,8 +154,13 @@ export function formatSkillList(
 
     for (const skill of server.skills) {
       const description = skill.frontmatter.description.replace(/\s+/g, ' ').trim();
-      const files = withFiles ? ` (${formatSkillFiles(skill)})` : '';
-      lines.push(`  • ${color(skill.frontmatter.name, colors.green)} - ${description}`);
+      const board = skillBoard(skill);
+      const files = withFiles
+        ? ` (${board ? `board ${board}, ` : ''}${formatSkillFiles(skill)})`
+        : board
+          ? ` (board ${board})`
+          : '';
+      lines.push(`  • ${color(skillRef(skill), colors.green)} - ${description}`);
       lines.push(`    ${color(`${skill.uri}${files}`, colors.dim)}`);
     }
 

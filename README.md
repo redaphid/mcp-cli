@@ -103,7 +103,7 @@ Commands:
 Management Commands:
   server           ls, inspect
   tool             ls, inspect
-  skill            ls, cat
+  skill            ls, search, cat
   resource         cat
   auth             login, logout, status
 ```
@@ -303,7 +303,16 @@ docs
 $ mcp skill cat docs deploy
 $ mcp skill cat docs skill://deploy/SKILL.md
 $ mcp skill cat docs deploy references/setup.md
+
+# Rank skills by name then description (listing only, no fetch)
+$ mcp skill search deploy
+$ mcp skill search deploy docs --format json
 ```
+
+A server may scope a skill to a board, either with a `skill://board/<board>/…`
+URI or a `board`, `scope` or `parent` field on the entry. `skill ls` and
+`skill search` show those as `board/name`; `skill cat` accepts `board/name` to
+pick between boards.
 
 `skill` checks each file against the server's skill entry: size, sha256 digest,
 that the file is listed, and for `SKILL.md` that its frontmatter matches. A
