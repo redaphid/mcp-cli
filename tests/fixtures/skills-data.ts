@@ -17,6 +17,8 @@ export interface Skill {
   uri: string;
   frontmatter: SkillFrontmatter;
   resources: SkillResource[] | 'dynamic';
+  /** A board-scoped entry may carry the board in a field instead of its URI */
+  board?: string;
 }
 
 export function skillMd(name: string, description: string, body: string): string {
@@ -123,3 +125,60 @@ export const HIDDEN_SKILL: Skill = {
   frontmatter: { name: 'hidden', description: HIDDEN_DESCRIPTION },
   resources: [resource(HIDDEN_URI, HIDDEN_MD)],
 };
+
+// ----------------------------------------------------------------------------
+// Board-scoped skills (`--boards` server mode)
+// ----------------------------------------------------------------------------
+
+export const BOARD_DESCRIPTION = 'Rank skills a board holds, cheapest first';
+export const BOARD_MD = skillMd('retrieval-contract', BOARD_DESCRIPTION, '# Retrieval contract');
+export const BOARD_URI = 'skill://board/mcp-cli/retrieval-contract/SKILL.md';
+
+/** Holds the board in an explicit field while keeping a flat-looking URI */
+export const SCOPED_FIELD_DESCRIPTION = 'Generated shelf is redrawn on every skill write';
+export const SCOPED_FIELD_MD = skillMd(
+  'generator-contract',
+  SCOPED_FIELD_DESCRIPTION,
+  '# Generator contract'
+);
+export const SCOPED_FIELD_URI = 'skill://generator-contract/SKILL.md';
+
+/** Two boards share one skill name, so only `board/name` disambiguates them */
+export const SHARED_DESCRIPTION_A = 'Shelf anatomy, one zoom level per port';
+export const SHARED_MD_A = skillMd('shelf-anatomy', SHARED_DESCRIPTION_A, '# Anatomy A');
+export const SHARED_URI_A = 'skill://board/mcp-cli/shelf-anatomy/SKILL.md';
+export const SHARED_DESCRIPTION_B = 'Shelf anatomy on a second board';
+export const SHARED_MD_B = skillMd('shelf-anatomy', SHARED_DESCRIPTION_B, '# Anatomy B');
+export const SHARED_URI_B = 'skill://board/other/shelf-anatomy/SKILL.md';
+
+/** Listed skills when the server runs with `--boards`. */
+export const BOARD_LISTED_SKILLS: Skill[] = [
+  {
+    uri: BOARD_URI,
+    frontmatter: { name: 'retrieval-contract', description: BOARD_DESCRIPTION },
+    resources: [resource(BOARD_URI, BOARD_MD)],
+  },
+  {
+    uri: SCOPED_FIELD_URI,
+    frontmatter: { name: 'generator-contract', description: SCOPED_FIELD_DESCRIPTION },
+    resources: [resource(SCOPED_FIELD_URI, SCOPED_FIELD_MD)],
+    board: 'mcp-cli',
+  },
+  {
+    uri: SHARED_URI_A,
+    frontmatter: { name: 'shelf-anatomy', description: SHARED_DESCRIPTION_A },
+    resources: [resource(SHARED_URI_A, SHARED_MD_A)],
+  },
+  {
+    uri: SHARED_URI_B,
+    frontmatter: { name: 'shelf-anatomy', description: SHARED_DESCRIPTION_B },
+    resources: [resource(SHARED_URI_B, SHARED_MD_B)],
+  },
+];
+
+Object.assign(FILES, {
+  [BOARD_URI]: BOARD_MD,
+  [SCOPED_FIELD_URI]: SCOPED_FIELD_MD,
+  [SHARED_URI_A]: SHARED_MD_A,
+  [SHARED_URI_B]: SHARED_MD_B,
+});

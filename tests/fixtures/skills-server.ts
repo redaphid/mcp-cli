@@ -3,11 +3,20 @@
  * `--no-skills` drops the extension but keeps a plain `note://hello` resource.
  */
 
-import { FILES, HIDDEN_SKILL, LISTED_SKILLS, PLAIN_NOTE, type Skill } from './skills-data';
+import {
+  BOARD_LISTED_SKILLS,
+  FILES,
+  HIDDEN_SKILL,
+  LISTED_SKILLS,
+  PLAIN_NOTE,
+  type Skill,
+} from './skills-data';
 
 const SKILLS_EXTENSION = 'io.modelcontextprotocol/skills';
 const PAGE_SIZE = 2;
 const withSkills = !process.argv.includes('--no-skills');
+const withBoards = process.argv.includes('--boards');
+const LISTED = withBoards ? BOARD_LISTED_SKILLS : LISTED_SKILLS;
 
 function send(message: unknown): void {
   process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...(message as object) })}\n`);
@@ -32,14 +41,14 @@ function listSkills(id: unknown, cursor: unknown): void {
   }
   const end = start + PAGE_SIZE;
   const result: { skills: Skill[]; nextCursor?: string } = {
-    skills: LISTED_SKILLS.slice(start, end),
+    skills: LISTED.slice(start, end),
   };
-  if (end < LISTED_SKILLS.length) result.nextCursor = `page-${end / PAGE_SIZE}`;
+  if (end < LISTED.length) result.nextCursor = `page-${end / PAGE_SIZE}`;
   reply(id, { ...result, ...cacheHints });
 }
 
 function getSkill(id: unknown, uri: unknown): void {
-  const skill = [...LISTED_SKILLS, HIDDEN_SKILL].find((s) => s.uri === uri);
+  const skill = [...LISTED, HIDDEN_SKILL].find((s) => s.uri === uri);
   if (!skill) return fail(id, -32602, `Unknown skill: ${String(uri)}`);
   reply(id, { skill, ...cacheHints });
 }

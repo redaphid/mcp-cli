@@ -15,6 +15,8 @@ import {
   ALPHA_SECRET,
   ALPHA_URI,
   BAD_DIGEST_URI,
+  BOARD_MD,
+  BOARD_URI,
   DUPE_ONE_URI,
   DUPE_TWO_URI,
   DYNAMIC_MD,
@@ -22,6 +24,10 @@ import {
   HIDDEN_MD,
   HIDDEN_URI,
   PLAIN_NOTE,
+  SCOPED_FIELD_URI,
+  SHARED_MD_A,
+  SHARED_URI_A,
+  SHARED_URI_B,
 } from '../fixtures/skills-data';
 
 const cliPath = join(import.meta.dir, '..', '..', 'src', 'index.ts');
@@ -65,6 +71,7 @@ describe('skills', () => {
       JSON.stringify({
         mcpServers: {
           skills: { command: 'bun', args: [serverPath] },
+          boards: { command: 'bun', args: [serverPath, '--boards'] },
           plain: { command: 'bun', args: [serverPath, '--no-skills'] },
         },
       })
@@ -132,6 +139,39 @@ describe('skills', () => {
         expect(details.name).toBe('plain');
         expect(details.skillCount).toBeUndefined();
       }, 60000);
+
+      test('lists board-scoped skills with their board', async () => {
+        const result = await run(['skill', 'ls', 'boards'], daemon);
+        expectDaemon(result, daemon);
+        expect(result.exitCode).toBe(0);
+        expect(result.stdout).toContain('• mcp-cli/retrieval-contract - ');
+        expect(result.stdout).toContain(`${BOARD_URI} (board mcp-cli,`);
+        expect(result.stdout).toContain('• mcp-cli/generator-contract - ');
+        expect(result.stdout).toContain(SCOPED_FIELD_URI);
+      }, 60000);
+
+      test('reads a board-scoped skill by board/name', async () => {
+        const result = await run(['skill', 'cat', 'boards', 'mcp-cli/retrieval-contract'], daemon);
+        expectDaemon(result, daemon);
+        expect(result.exitCode).toBe(0);
+        expect(result.stdout).toBe(BOARD_MD);
+      }, 60000);
+
+      test('search ranks board skills and emits JSON', async () => {
+        const result = await run(
+          ['skill', 'search', 'retrieval', 'boards', '--format', 'json'],
+          daemon
+        );
+        expectDaemon(result, daemon);
+        expect(result.exitCode).toBe(0);
+        const rows = JSON.parse(result.stdout);
+        expect(rows[0]).toMatchObject({
+          server: 'boards',
+          skill: 'mcp-cli/retrieval-contract',
+          board: 'mcp-cli',
+          field: 'name',
+        });
+      }, 60000);
     });
   }
 
@@ -196,6 +236,47 @@ describe('skills', () => {
       expect(result.exitCode).toBe(0);
       expect(result.stdout).toBe(DYNAMIC_MD);
       expect(result.stderr).toContain('unverified');
+    }, 60000);
+
+    test('search fans out across servers and emits board refs with -q', async () => {
+      const result = await run(['skill', 'search', 'shelf', '-q']);
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain('boards/mcp-cli/shelf-anatomy');
+      expect(result.stdout).toContain('boards/other/shelf-anatomy');
+      expect(result.stdout).not.toContain('plain');
+    }, 60000);
+
+    test('search matches descriptions after names', async () => {
+      const result = await run(['skill', 'search', 'redrawn', 'boards']);
+      expect(result.exitCode).toBe(0);
+      const line = result.stdout.split('\n').find((row) => row.includes('generator-contract'));
+      expect(line).toContain('description');
+    }, 60000);
+
+    test('search on a server without the extension reports it', async () => {
+      const result = await run(['skill', 'search', 'alpha', 'plain']);
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain('does not advertise the skills extension');
+    }, 60000);
+
+    test('search prints a hint when nothing matches', async () => {
+      const result = await run(['skill', 'search', 'zzz-no-such', 'boards']);
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain('No skills found matching');
+    }, 60000);
+
+    test('a shared name across boards is ambiguous without the board', async () => {
+      const result = await run(['skill', 'cat', 'boards', 'shelf-anatomy']);
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain('AMBIGUOUS_SKILL');
+      expect(result.stderr).toContain(SHARED_URI_A);
+      expect(result.stderr).toContain(SHARED_URI_B);
+    }, 60000);
+
+    test('board/name disambiguates a shared name', async () => {
+      const result = await run(['skill', 'cat', 'boards', 'mcp-cli/shelf-anatomy']);
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toBe(SHARED_MD_A);
     }, 60000);
 
     test('skill on a server without the extension fails', async () => {
