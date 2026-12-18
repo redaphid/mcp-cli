@@ -375,16 +375,16 @@ $ mcp session draw
 {"event":"notification","time":"...","method":"notifications/resources/updated","params":{"uri":"draw://boards/x"}}
 ```
 
-| Op            | Fields                                                       | Does                                                                                                                        |
-| ------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| `call`        | `tool`, `args`                                               | `tools/call`                                                                                                                |
-| `read`        | `uri`                                                        | `resources/read`                                                                                                            |
-| `list`        | `what` (`tools` `resources` `templates` `prompts`), `cursor` | One page of that list                                                                                                       |
-| `subscribe`   | `uri`                                                        | Legacy: `resources/subscribe`. Modern: one `subscriptions/listen` for that URI; `honored:false` when the server left it out |
-| `unsubscribe` | `uri`                                                        | Legacy: `resources/unsubscribe` (sent even if never subscribed). Modern: cancels that listen                                |
-| `listen`      | `filter`                                                     | Modern only: `subscriptions/listen` with any filter, named by its `id`                                                      |
-| `unlisten`    | `listen`                                                     | Cancels that listen                                                                                                         |
-| `close`       |                                                              | Releases everything and exits 0 (so does closing stdin)                                                                     |
+| Op            | Fields                                                                | Does                                                                                                                        |
+| ------------- | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `call`        | `tool`, `args`                                                        | `tools/call`                                                                                                                |
+| `read`        | `uri`                                                                 | `resources/read`                                                                                                            |
+| `list`        | `what` (`tools` `resources` `templates` `prompts` `skills`), `cursor` | One page of that list; `skills` walks every page and answers `{supported, skills, invalid}`                                 |
+| `subscribe`   | `uri`                                                                 | Legacy: `resources/subscribe`. Modern: one `subscriptions/listen` for that URI; `honored:false` when the server left it out |
+| `unsubscribe` | `uri`                                                                 | Legacy: `resources/unsubscribe` (sent even if never subscribed). Modern: cancels that listen                                |
+| `listen`      | `filter`                                                              | Modern only: `subscriptions/listen` with any filter, named by its `id`                                                      |
+| `unlisten`    | `listen`                                                              | Cancels that listen                                                                                                         |
+| `close`       |                                                                       | Releases everything and exits 0 (so does closing stdin)                                                                     |
 
 Operations run concurrently, so match replies by `id`. A failed operation
 replies `{"ok":false,"error":{"message","code"}}` and the session carries on.

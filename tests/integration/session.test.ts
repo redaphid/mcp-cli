@@ -12,6 +12,7 @@ import { join } from 'node:path';
 
 const cliPath = join(import.meta.dir, '..', '..', 'src', 'index.ts');
 const serverPath = join(import.meta.dir, '..', 'fixtures', 'primitives-server.ts');
+const skillsServerPath = join(import.meta.dir, '..', 'fixtures', 'skills-server.ts');
 
 /** The silence window: how long to listen for an update that must not come */
 const quiet = (ms = 300) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -120,6 +121,8 @@ describe('session', () => {
         mcpServers: {
           touch: { command: 'bun', args: ['run', serverPath, '--touch'] },
           'touch-modern': { command: 'bun', args: ['run', serverPath, '--touch', '--modern'] },
+          skills: { command: 'bun', args: ['run', skillsServerPath] },
+          plain: { command: 'bun', args: ['run', skillsServerPath, '--no-skills'] },
         },
       })
     );
@@ -249,6 +252,27 @@ describe('session', () => {
     s.send({ id: 1, op: 'subscribe', uri: 'note://missing' });
     expect((await s.reply(1)).result).toMatchObject({ uri: 'note://missing', honored: false });
     expect(await s.end()).toBe(0);
+  });
+
+  test('list skills walks every page; a server without the extension says so', async () => {
+    const s = start('skills');
+    s.send({ id: 1, op: 'list', what: 'skills' });
+    const listed = (await s.reply(1)).result as {
+      supported: boolean;
+      skills: Array<{ uri: string; frontmatter: { name: string } }>;
+    };
+    expect(await s.end()).toBe(0);
+    expect(listed.supported).toBe(true);
+    expect(listed.skills.map((skill) => skill.frontmatter.name)).toEqual(
+      expect.arrayContaining(['alpha', 'dynamic-skill'])
+    );
+    expect(listed.skills.length).toBeGreaterThan(2); // the fixture pages by two
+
+    const p = start('plain');
+    p.send({ id: 1, op: 'list', what: 'skills' });
+    const none = await p.reply(1);
+    expect(await p.end()).toBe(0);
+    expect(none.result).toEqual({ supported: false, skills: [], invalid: [] });
   });
 
   test('legacy: listen is refused with a pointer to subscribe', async () => {
