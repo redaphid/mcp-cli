@@ -33,18 +33,31 @@ import {
   skillsListError,
   skillsNotSupportedError,
 } from '../errors.js';
-import { formatSkillList } from '../output.js';
+import { formatSkillList, formatRows, oneLine, type Column } from '../output.js';
 import {
   type FileContent,
   type Skill,
   type SkillCatalog,
   type SkillLookup,
   isSkillVerificationError,
+  matchesSkillRef,
+  searchSkills,
+  skillBoard,
+  skillRef,
 } from '../skills.js';
 
 export interface SkillsOptions {
   server?: string;
   configPath?: string;
+}
+
+export interface SkillSearchOptions {
+  query: string;
+  server?: string;
+  configPath?: string;
+  format?: string;
+  quiet: boolean;
+  noTrunc: boolean;
 }
 
 export interface SkillOptions {
@@ -202,7 +215,7 @@ async function resolveSkill(
   if (!catalog.supported) throw new CommandError(skillsNotSupportedError(serverName));
   warnInvalidEntries(serverName, catalog);
 
-  const matches = catalog.skills.filter((skill) => skill.frontmatter.name === ref);
+  const matches = catalog.skills.filter((skill) => matchesSkillRef(skill, ref));
   if (matches.length > 1) {
     throw new CommandError(
       ambiguousSkillError(
@@ -215,10 +228,63 @@ async function resolveSkill(
 
   const [skill] = matches;
   if (!skill) {
-    const names = catalog.skills.map((entry) => entry.frontmatter.name);
+    const names = catalog.skills.map(skillRef);
     throw new CommandError(skillNotFoundError(ref, serverName, [...new Set(names)]));
   }
   return skill;
+}
+
+/** One server's full skill listing */
+interface ServerCatalog {
+  name: string;
+  catalog: SkillCatalog;
+}
+
+/**
+ * List skills from every server concurrently; servers that fail or don't advertise the
+ * extension warn and drop out, so one bad server never hides the rest
+ */
+async function loadSkillCatalogs(
+  config: McpServersConfig,
+  serverNames: string[]
+): Promise<ServerCatalog[]> {
+  const results = await processWithConcurrency(
+    serverNames,
+    async (name) => {
+      let connection: McpConnection | undefined;
+      try {
+        connection = await getConnection(
+          name,
+          getServerConfig(config, name),
+          getServerSourcePath(config, name)
+        );
+        return { name, catalog: await connection.listSkills() };
+      } catch (error) {
+        debug(`${name}: skills listing failed - ${(error as Error).message}`);
+        return { name, error: error as Error };
+      } finally {
+        if (connection) await safeClose(connection.close);
+      }
+    },
+    getConcurrencyLimit()
+  );
+  results.sort((a, b) => a.name.localeCompare(b.name));
+
+  const catalogs: ServerCatalog[] = [];
+  for (const result of results) {
+    if (result.error) {
+      const hint = isAuthError(result.error)
+        ? `run 'mcp auth login ${result.name}'`
+        : result.error.message;
+      console.error(`Warning: ${result.name}: skills unavailable (${hint})`);
+      continue;
+    }
+    if (!result.catalog?.supported) continue;
+
+    warnInvalidEntries(result.name, result.catalog);
+    catalogs.push({ name: result.name, catalog: result.catalog });
+  }
+  return catalogs;
 }
 
 /**
@@ -245,51 +311,97 @@ export async function skillsCommand(options: SkillsOptions): Promise<void> {
   }
 
   const config = await loadConfigOrExit(options.configPath);
-  const serverNames = listServerNames(config);
+  const catalogs = await loadSkillCatalogs(config, listServerNames(config));
 
-  const results = await processWithConcurrency(
-    serverNames,
-    async (name) => {
-      let connection: McpConnection | undefined;
-      try {
-        connection = await getConnection(
-          name,
-          getServerConfig(config, name),
-          getServerSourcePath(config, name)
-        );
-        return { name, catalog: await connection.listSkills() };
-      } catch (error) {
-        debug(`${name}: skills listing failed - ${(error as Error).message}`);
-        return { name, error: error as Error };
-      } finally {
-        if (connection) await safeClose(connection.close);
-      }
-    },
-    getConcurrencyLimit()
-  );
-  results.sort((a, b) => a.name.localeCompare(b.name));
-
-  const servers: Array<{ name: string; skills: Skill[] }> = [];
-  for (const result of results) {
-    if (result.error) {
-      const hint = isAuthError(result.error)
-        ? `run 'mcp auth login ${result.name}'`
-        : result.error.message;
-      console.error(`Warning: ${result.name}: skills unavailable (${hint})`);
-      continue;
-    }
-    if (!result.catalog?.supported) continue;
-
-    warnInvalidEntries(result.name, result.catalog);
-    servers.push({ name: result.name, skills: result.catalog.skills });
-  }
-
-  if (servers.length === 0) {
+  if (catalogs.length === 0) {
     console.log('No servers advertise the skills extension');
     return;
   }
 
-  console.log(formatSkillList(servers, false));
+  console.log(
+    formatSkillList(
+      catalogs.map(({ name, catalog }) => ({ name, skills: catalog.skills })),
+      false
+    )
+  );
+}
+
+// ============================================================================
+// skill search
+// ============================================================================
+
+export interface SkillSearchRow {
+  server: string;
+  /** `board/name` when board-scoped, else the name */
+  skill: string;
+  board?: string;
+  name: string;
+  description: string;
+  uri: string;
+  score: number;
+  field: 'name' | 'description';
+}
+
+const SKILL_SEARCH_COLUMNS: Column<SkillSearchRow>[] = [
+  { header: 'SERVER', value: (row) => row.server },
+  { header: 'SKILL', value: (row) => row.skill },
+  { header: 'MATCH', value: (row) => row.field },
+  { header: 'DESCRIPTION', value: (row) => oneLine(row.description), truncate: 70 },
+];
+
+function searchRows(serverName: string, catalog: SkillCatalog, query: string): SkillSearchRow[] {
+  return searchSkills(catalog.skills, query).map(({ skill, score, field }) => ({
+    server: serverName,
+    skill: skillRef(skill),
+    board: skillBoard(skill),
+    name: skill.frontmatter.name,
+    description: skill.frontmatter.description,
+    uri: skill.uri,
+    score,
+    field,
+  }));
+}
+
+/**
+ * `skill search <query> [server]`: rank listed skills by name and description. Reads only
+ * the listing, so it is cheap; a server without the extension is skipped, not fatal.
+ */
+export async function skillSearchCommand(options: SkillSearchOptions): Promise<void> {
+  const { query, server: serverName } = options;
+
+  let rows: SkillSearchRow[];
+  if (serverName) {
+    const catalog = await withServer(
+      serverName,
+      options.configPath,
+      (connection) => connection.listSkills(),
+      (cause) => skillsListError(serverName, cause)
+    );
+    if (!catalog.supported) {
+      console.log(`Server "${serverName}" does not advertise the skills extension`);
+      return;
+    }
+    warnInvalidEntries(serverName, catalog);
+    rows = searchRows(serverName, catalog, query);
+  } else {
+    const config = await loadConfigOrExit(options.configPath);
+    const catalogs = await loadSkillCatalogs(config, listServerNames(config));
+    rows = catalogs.flatMap(({ name, catalog }) => searchRows(name, catalog, query));
+  }
+
+  if (options.quiet) {
+    if (rows.length > 0) console.log(rows.map((row) => `${row.server}/${row.skill}`).join('\n'));
+    return;
+  }
+
+  if (rows.length === 0 && !options.format) {
+    console.log(`No skills found matching "${query}"`);
+    console.log('  Tip: matches skill names first, then descriptions');
+    console.log("  Tip: Run 'mcp skill ls' to list all skills");
+    return;
+  }
+
+  console.log(formatRows(rows, SKILL_SEARCH_COLUMNS, options));
 }
 
 /**

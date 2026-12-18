@@ -24,6 +24,7 @@ When asked to use this skill, run `mcp ls` first to see which servers are availa
 | `mcp call <server> <tool> '<json>'`         | Call a tool; JSON inline, on stdin, or as `--arg key=value`           |
 | `mcp auth <login\|logout\|status> <server>` | Manage OAuth tokens only (see [Authentication](#authentication))      |
 | `mcp skill ls [server]`                     | List skills servers publish (see [Server skills](#server-skills))     |
+| `mcp skill search <query> [server]`         | Rank skills by name then description (listing only, no fetch)         |
 | `mcp skill cat <server> <name\|uri> [file]` | Print a skill's `SKILL.md`, or one of its files, verified             |
 | `mcp resource cat <server> <uri>`           | Print any resource as-is, unverified                                  |
 | `mcp config`                                | Where each server comes from, and the files searched                  |
@@ -42,8 +43,11 @@ When asked to use this skill, run `mcp ls` first to see which servers are availa
 Some servers publish skills (MCP Skills extension); `mcp inspect <server>` shows a `skillCount` for them. Treat a server skill like a local `SKILL.md`: read it when its description matches the task, then read only the supporting files it points to.
 
 1. **List**: `mcp skill ls <server>` → name, description, `SKILL.md` URI, file count
-2. **Read**: `mcp skill cat <server> <name>` → the skill's `SKILL.md`
-3. **Follow links**: a relative link like `references/setup.md` → `mcp skill cat <server> <name> references/setup.md`
+2. **Search**: `mcp skill search <query> [server]` → skills ranked by name, then description
+3. **Read**: `mcp skill cat <server> <name>` → the skill's `SKILL.md`
+4. **Follow links**: a relative link like `references/setup.md` → `mcp skill cat <server> <name> references/setup.md`
+
+A skill scoped to a board shows as `board/name`; pass `board/name` to `skill cat` to pick between boards with a shared name.
 
 Every file is checked against the server's digest. Never fall back to `resource cat` to get around `SKILL_VERIFICATION_FAILED`; report it instead. A `dynamic` skill prints with an `unverified` warning. When a name matches several skills (`AMBIGUOUS_SKILL`), pass the `SKILL.md` URI instead.
 
