@@ -236,6 +236,60 @@ describe('primitives', () => {
       });
     });
 
+    test('--count exits 0 by itself once that many updates arrive, then unsubscribes', async () => {
+      const result = await run(['resource', 'watch', 'fx', 'note://one', '--count', '2']);
+      expect({
+        lines: result.stdout.split('\n').filter(Boolean).length,
+        sent: await methods(),
+        code: result.exitCode,
+      }).toEqual({
+        lines: 2,
+        sent: ['initialize', 'resources/subscribe', 'resources/unsubscribe'],
+        code: 0,
+      });
+    });
+
+    test('--timeout with --count fails, saying how many of how many arrived', async () => {
+      const result = await run([
+        'resource',
+        'watch',
+        'fx',
+        'note://one',
+        '--count',
+        '3',
+        '--timeout',
+        '400',
+      ]);
+      expect({
+        lines: result.stdout.split('\n').filter(Boolean).length,
+        err: result.stderr,
+        sent: await methods(),
+        code: result.exitCode,
+      }).toEqual({
+        lines: 2,
+        err: expect.stringContaining('Saw 2 of 3 updates from server "fx" in 400 ms'),
+        sent: ['initialize', 'resources/subscribe', 'resources/unsubscribe'],
+        code: 1,
+      });
+    });
+
+    test('--timeout alone is a listening window: it ends cleanly with what arrived', async () => {
+      const result = await run(['resource', 'watch', 'fx', 'note://one', '--timeout', '300']);
+      expect({
+        lines: result.stdout.split('\n').filter(Boolean).length,
+        code: result.exitCode,
+      }).toEqual({ lines: 2, code: 0 });
+    });
+
+    test('--count must be a positive integer', async () => {
+      const result = await run(['resource', 'watch', 'fx', 'note://one', '--count', '0']);
+      expect({ code: result.exitCode, err: result.stderr, sent: await methods() }).toEqual({
+        code: 1,
+        err: expect.stringContaining('Invalid value for --count: "0"'),
+        sent: [],
+      });
+    });
+
     test('refuses a server whose resources capability lacks subscribe', async () => {
       const result = await run(['resource', 'watch', 'nosub', 'note://one']);
       expect({ code: result.exitCode, err: result.stderr, sent: await methods() }).toEqual({
@@ -494,6 +548,26 @@ describe('primitives', () => {
         lines: ['updated note://one', 'updated note://one'],
         methods: ['subscriptions/listen', 'notifications/cancelled'],
         filter: { resourceSubscriptions: ['note://one'] },
+        code: 0,
+      });
+    });
+
+    test('resource watch --count closes the listen once that many updates arrive', async () => {
+      const result = await run(
+        ['resource', 'watch', 'modern', 'note://one', '--count', '2'],
+        false,
+        PIN
+      );
+      const sent = (await requests())
+        .map((r) => r.method)
+        .filter((m) => ['subscriptions/listen', 'notifications/cancelled'].includes(m));
+      expect({
+        lines: result.stdout.split('\n').filter(Boolean).length,
+        sent,
+        code: result.exitCode,
+      }).toEqual({
+        lines: 2,
+        sent: ['subscriptions/listen', 'notifications/cancelled'],
         code: 0,
       });
     });
