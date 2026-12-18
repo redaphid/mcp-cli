@@ -19,6 +19,7 @@ import {
   invalidPromptArgsError,
   methodRemovedError,
   primitiveRequestError,
+  streamTimeoutError,
 } from '../errors.js';
 import { type Column, formatObject, formatRows, oneLine } from '../output.js';
 import {
@@ -319,6 +320,10 @@ interface Stream {
   stop: () => Promise<void>;
   /** Settles if the server ends the stream on its own */
   ended?: Promise<string>;
+  /** Settles once `--count` events have arrived: a clean end, like Ctrl-C */
+  counted?: Promise<void>;
+  /** Events so far, for the `--timeout` report */
+  seen?: () => number;
 }
 
 /**
@@ -402,8 +407,23 @@ async function streamUntilInterrupted(
     return exitWith(primitiveRequestError(serverName, method, withCode(error)));
   }
 
-  const why = await Promise.race([interrupted, closed, ...(stream.ended ? [stream.ended] : [])]);
-  if (why !== 'interrupted') {
+  // --timeout ends the stream like Ctrl-C; it is a failure only when --count was not met
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut =
+    options.timeoutMs === undefined
+      ? undefined
+      : new Promise<string>((resolve) => {
+          timer = setTimeout(() => resolve('timeout'), options.timeoutMs);
+        });
+  const why = await Promise.race([
+    interrupted,
+    closed,
+    ...(stream.ended ? [stream.ended] : []),
+    ...(stream.counted ? [stream.counted.then(() => 'counted')] : []),
+    ...(timedOut ? [timedOut] : []),
+  ]);
+  clearTimeout(timer);
+  if (!['interrupted', 'counted', 'timeout'].includes(why)) {
     await safeClose(close);
     return exitWith({
       code: ErrorCode.NETWORK_ERROR,
@@ -417,6 +437,11 @@ async function streamUntilInterrupted(
     console.error(`Warning: stopping ${method} failed: ${withCode(error)}`);
   }
   await safeClose(close);
+  if (why === 'timeout' && options.count !== undefined) {
+    return exitWith(
+      streamTimeoutError(serverName, stream.seen?.() ?? 0, options.count, options.timeoutMs ?? 0)
+    );
+  }
 }
 
 function stamp(): string {
@@ -443,10 +468,18 @@ export async function resourceWatchCommand(
       method: (era) => (era === 'modern' ? 'subscriptions/listen' : 'resources/subscribe'),
     },
     async (client, era) => {
+      let seen = 0;
+      const { promise, resolve: reached } = Promise.withResolvers<void>();
+      const counted = options.count === undefined ? undefined : promise;
       client.setNotificationHandler('notifications/resources/updated', (notification) => {
+        // Past --count the stream is closing: an update racing the unsubscribe is not printed
+        if (options.count !== undefined && seen >= options.count) return;
         const { uri } = notification.params;
+        seen += 1;
         console.log(json ? JSON.stringify({ time: stamp(), uri }) : `${stamp()} updated ${uri}`);
+        if (seen === options.count) reached();
       });
+      const limits = { counted, seen: () => seen };
 
       if (era === 'legacy') {
         for (const uri of uris) await client.subscribeResource({ uri });
@@ -454,6 +487,7 @@ export async function resourceWatchCommand(
           `Watching ${uris.join(', ')} on ${server} (resources/subscribe); Ctrl-C to stop`
         );
         return {
+          ...limits,
           stop: async () => {
             for (const uri of uris) await client.unsubscribeResource({ uri });
           },
@@ -480,6 +514,7 @@ export async function resourceWatchCommand(
         `Watching ${[...honored].join(', ')} on ${server} (subscriptions/listen); Ctrl-C to stop`
       );
       return {
+        ...limits,
         stop: () => subscription.close(),
         ended: subscription.closed.then((how) =>
           how === 'graceful' ? 'it closed the subscription' : 'the subscription dropped'

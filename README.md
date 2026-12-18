@@ -143,6 +143,7 @@ other values print as JSON.
 | `prompt get`                                       | `[role] text` per message (`--format json`: raw) |
 | `complete`                                         | One value per line                               |
 | `resource watch`, `log`                            | One line per notification until Ctrl-C           |
+| `session`                                          | One JSON line per reply or event                 |
 | `ping`                                             | `pong from <server> in <n> ms`                   |
 | Errors and warnings                                | Always stderr                                    |
 
@@ -332,6 +333,8 @@ $ mcp resource template ls draw                # resources/templates/list
 $ mcp resource cat draw skill://draw/SKILL.md
 $ mcp resource cat srv img://logo.png -o logo.png
 $ mcp resource watch draw draw://boards/x/inbox   # one line per update, Ctrl-C to stop
+$ mcp resource watch draw draw://boards/x/inbox --count 1 --timeout 30000
+                                               # exit 0 on the first update, 1 if none in 30 s
 
 $ mcp prompt ls srv                            # prompts/list; * marks a required argument
 NAME     ARGUMENTS      DESCRIPTION
@@ -350,6 +353,45 @@ $ mcp log srv debug                            # logging/setLevel, then notifica
 $ mcp ping draw                                # one timed request
 pong from draw in 98 ms
 ```
+
+`--count n` exits 0 after n updates; `--timeout ms` stops after that long, and
+exits 1 (`STREAM_TIMEOUT`) only when a `--count` was not reached. Together they
+make `resource watch` an assertion a script or CI job can wait on.
+
+**`session`: one connection, many operations.** Every other command makes one
+request on its own connection, so a session's subscriptions and the
+notifications that arrive between requests are out of a script's reach.
+`mcp session <server>` holds one direct connection for as long as stdin stays
+open. Each stdin line is one JSON operation; each stdout line is a reply
+(matched by `id`) or an event:
+
+```bash
+$ mcp session draw
+{"event":"ready","server":"draw","protocolVersion":"2025-11-25","era":"legacy","capabilities":{...}}
+{"id":1,"op":"subscribe","uri":"draw://boards/x"}
+{"id":1,"ok":true,"result":{"uri":"draw://boards/x","honored":true}}
+{"id":2,"op":"call","tool":"draw","args":{"board":"x","ops":[...]}}
+{"id":2,"ok":true,"result":{"content":[...]}}
+{"event":"notification","time":"...","method":"notifications/resources/updated","params":{"uri":"draw://boards/x"}}
+```
+
+| Op            | Fields                                                       | Does                                                                                                                        |
+| ------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `call`        | `tool`, `args`                                               | `tools/call`                                                                                                                |
+| `read`        | `uri`                                                        | `resources/read`                                                                                                            |
+| `list`        | `what` (`tools` `resources` `templates` `prompts`), `cursor` | One page of that list                                                                                                       |
+| `subscribe`   | `uri`                                                        | Legacy: `resources/subscribe`. Modern: one `subscriptions/listen` for that URI; `honored:false` when the server left it out |
+| `unsubscribe` | `uri`                                                        | Legacy: `resources/unsubscribe` (sent even if never subscribed). Modern: cancels that listen                                |
+| `listen`      | `filter`                                                     | Modern only: `subscriptions/listen` with any filter, named by its `id`                                                      |
+| `unlisten`    | `listen`                                                     | Cancels that listen                                                                                                         |
+| `close`       |                                                              | Releases everything and exits 0 (so does closing stdin)                                                                     |
+
+Operations run concurrently, so match replies by `id`. A failed operation
+replies `{"ok":false,"error":{"message","code"}}` and the session carries on.
+Every notification is reported, `notifications/message` and unknown methods
+included; `{"event":"closed"}` says the connection ended. Two sessions are two
+clients, so a test can play a sender and a listener and check that the
+listener hears each change exactly once, and nothing after it unsubscribes.
 
 `complete` treats a target containing `://` or a `{variable}` as a resource
 template (`ref/resource`) and anything else as a prompt name (`ref/prompt`).

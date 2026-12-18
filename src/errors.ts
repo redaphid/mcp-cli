@@ -335,6 +335,20 @@ export function primitiveRequestError(serverName: string, method: string, cause:
   };
 }
 
+export function streamTimeoutError(
+  serverName: string,
+  seen: number,
+  wanted: number,
+  ms: number
+): CliError {
+  return {
+    code: ErrorCode.CLIENT_ERROR,
+    type: 'STREAM_TIMEOUT',
+    message: `Saw ${seen} of ${wanted} updates from server "${serverName}" in ${ms} ms`,
+    suggestion: 'Raise --timeout, or lower --count',
+  };
+}
+
 export function invalidPromptArgsError(cause: string): CliError {
   return {
     code: ErrorCode.CLIENT_ERROR,

@@ -35,6 +35,10 @@ export interface CommandOptions {
   argPairs: string[];
   /** -o/--output file */
   output?: string;
+  /** --count: stop a stream after this many events */
+  count?: number;
+  /** --timeout: stop a stream after this many milliseconds */
+  timeoutMs?: number;
 }
 
 export function exitWith(error: CliError): never {

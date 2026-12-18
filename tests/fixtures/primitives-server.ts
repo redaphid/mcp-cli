@@ -7,7 +7,10 @@
  * `subscribe`; `--modern` speaks only revision 2026-07-28 (server/discover, per-request
  * `_meta`, `resultType`, subscriptions/listen; no initialize, ping, logging/setLevel or
  * resources/subscribe). Without `--modern` it is a legacy (2025-11-25) server and answers
- * server/discover with -32601, as one does. With PRIMITIVES_LOG=<file>, every request is appended there as a JSON line,
+ * server/discover with -32601, as one does. `--touch` lists one tool, `touch { uri }`, and
+ * stops the canned updates: a resource then changes only when touched, and only its current
+ * subscribers (resources/subscribe, or an open subscriptions/listen) hear it, which lets a
+ * test check silence as well as delivery. With PRIMITIVES_LOG=<file>, every request is appended there as a JSON line,
  * so tests can prove what the CLI did (and did not) send.
  */
 
@@ -25,6 +28,36 @@ import {
 const bare = process.argv.includes('--bare');
 const subscribe = !process.argv.includes('--no-subscribe');
 const modern = process.argv.includes('--modern');
+const touch = process.argv.includes('--touch');
+/** --touch: URIs subscribed with resources/subscribe (legacy) */
+const subscribed = new Set<string>();
+/** --touch: open subscriptions/listen streams, by request id, and the URIs each honored */
+const listens = new Map<string, string[]>();
+const TOUCH_TOOL = {
+  name: 'touch',
+  description: 'Change a resource, notifying its subscribers',
+  inputSchema: { type: 'object', properties: { uri: { type: 'string' } }, required: ['uri'] },
+};
+
+/** --touch: change `uri` and tell whoever is listening, the way the era says */
+function touched(id: unknown, uri: unknown): void {
+  if (typeof uri !== 'string' || !RESOURCES.some((r) => r.uri === uri)) {
+    return reply(id, {
+      content: [{ type: 'text', text: `no resource ${String(uri)}` }],
+      isError: true,
+    });
+  }
+  if (subscribed.has(uri)) notify('notifications/resources/updated', { uri });
+  for (const [request, uris] of listens) {
+    if (uris.includes(uri)) {
+      notify('notifications/resources/updated', {
+        _meta: { 'io.modelcontextprotocol/subscriptionId': JSON.parse(request) },
+        uri,
+      });
+    }
+  }
+  reply(id, { content: [{ type: 'text', text: `touched ${uri}` }] });
+}
 const MODERN = '2026-07-28';
 /** Methods 2026-07-28 removed (changelog items 2, 4, 5) */
 const LEGACY_ONLY = [
@@ -179,6 +212,10 @@ function listen(id: unknown, params: Record<string, unknown> | undefined): void 
     _meta: tag,
     notifications: { resourceSubscriptions: honored },
   });
+  if (touch) {
+    listens.set(JSON.stringify(id), honored);
+    return;
+  }
   for (const delay of [30, 60]) {
     setTimeout(() => {
       for (const uri of honored) notify('notifications/resources/updated', { _meta: tag, uri });
@@ -236,7 +273,12 @@ function handle(message: { id: unknown; method: string; params?: Record<string, 
     case 'ping':
       return reply(id, {});
     case 'tools/list':
-      return reply(id, { tools: [] });
+      return reply(id, { tools: touch ? [TOUCH_TOOL] : [] });
+    case 'tools/call':
+      if (touch && params?.name === 'touch') {
+        return touched(id, (params.arguments as Record<string, unknown> | undefined)?.uri);
+      }
+      return fail(id, -32602, `Unknown tool: ${String(params?.name)}`);
     case 'resources/list':
       return page(id, 'resources', RESOURCES, params?.cursor);
     case 'resources/templates/list':
@@ -254,10 +296,15 @@ function handle(message: { id: unknown; method: string; params?: Record<string, 
     case 'resources/subscribe':
       if (!subscribe) return fail(id, -32601, 'Method not found');
       reply(id, {});
+      if (touch) {
+        subscribed.add(String(params?.uri));
+        return;
+      }
       setTimeout(() => notify('notifications/resources/updated', { uri: params?.uri }), 30);
       setTimeout(() => notify('notifications/resources/updated', { uri: params?.uri }), 60);
       return;
     case 'resources/unsubscribe':
+      subscribed.delete(String(params?.uri));
       return reply(id, {});
     default:
       return fail(id, -32601, 'Method not found');
@@ -274,6 +321,10 @@ for await (const chunk of Bun.stdin.stream().pipeThrough(new TextDecoderStream()
     if (!line.trim()) continue;
     const message = JSON.parse(line);
     if (message.id === undefined) {
+      // A cancelled listen stops hearing touches (2026-07-28 closes a listen this way)
+      if (message.method === 'notifications/cancelled') {
+        listens.delete(JSON.stringify(message.params?.requestId));
+      }
       if (logFile && message.method === 'notifications/cancelled') {
         try {
           appendFileSync(

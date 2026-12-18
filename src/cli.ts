@@ -22,6 +22,7 @@ import {
   resourceWatchCommand,
 } from './commands/primitives.js';
 import { serverLsCommand } from './commands/servers.js';
+import { sessionCommand } from './commands/session.js';
 import type { CommandOptions } from './commands/shared.js';
 import { resourceCatCommand, skillCommand, skillsCommand } from './commands/skills.js';
 import { toolLsCommand } from './commands/tools.js';
@@ -50,6 +51,8 @@ export type FlagKey =
   | 'arg'
   | 'showSecrets'
   | 'output'
+  | 'count'
+  | 'timeout'
   | 'help'
   | 'version';
 
@@ -74,6 +77,12 @@ export const FLAGS: Record<FlagKey, FlagSpec> = {
   arg: { names: ['--arg'], value: 'key=value', summary: 'Set one tool argument (repeatable)' },
   showSecrets: { names: ['--show-secrets'], summary: 'Show header and env values' },
   output: { names: ['-o', '--output'], value: 'file', summary: 'Write the content to a file' },
+  count: { names: ['--count'], value: 'n', summary: 'Exit 0 after this many updates' },
+  timeout: {
+    names: ['--timeout'],
+    value: 'ms',
+    summary: 'Stop after this long (exit 1 if --count was not reached)',
+  },
   help: { names: ['-h', '--help'], summary: 'Show help' },
   version: { names: ['-v', '--version'], summary: 'Show version' },
 };
@@ -97,6 +106,8 @@ export interface ParsedFlags {
   arg: string[];
   showSecrets: boolean;
   output?: string;
+  count?: string;
+  timeout?: string;
   help: boolean;
   version: boolean;
 }
@@ -310,11 +321,18 @@ export const COMMANDS: CommandSpec[] = [
   },
   {
     name: 'resource watch',
-    usage: 'resource watch <server> <uri...> [--format json]',
-    summary: 'Print resource updates until Ctrl-C (subscribe, or subscriptions/listen)',
-    flags: ['format'],
+    usage: 'resource watch <server> <uri...> [--count n] [--timeout ms] [--format json]',
+    summary: 'Print resource updates until Ctrl-C, --count or --timeout',
+    flags: ['format', 'count', 'timeout'],
     check: count(2, Number.POSITIVE_INFINITY, 'server uri'),
     run: ({ args, options }) => resourceWatchCommand(args[0], args.slice(1), options),
+  },
+  {
+    name: 'session',
+    usage: 'session <server>',
+    summary: 'Hold one connection open and drive it with JSON lines on stdin',
+    check: count(1, 1, 'server'),
+    run: ({ args, options }) => sessionCommand(args[0], options),
   },
   {
     name: 'prompt ls',
@@ -618,6 +636,8 @@ export function parseCli(input: string[]): ParseResult {
       else if (key === 'config') flags.config = value;
       else if (key === 'format') flags.format = value;
       else if (key === 'output') flags.output = value;
+      else if (key === 'count') flags.count = value;
+      else if (key === 'timeout') flags.timeout = value;
     } else {
       (flags as unknown as Record<string, boolean>)[key] = true;
     }
@@ -628,6 +648,16 @@ export function parseCli(input: string[]): ParseResult {
       kind: 'error',
       error: invalidOptionValueError('--format', '', "'table', 'json' or a template"),
     };
+  }
+
+  for (const [key, flag] of [
+    ['count', '--count'],
+    ['timeout', '--timeout'],
+  ] as const) {
+    const value = flags[key];
+    if (value !== undefined && !/^[1-9][0-9]*$/.test(value)) {
+      return { kind: 'error', error: invalidOptionValueError(flag, value, 'a positive integer') };
+    }
   }
 
   const match = matchCommand(positionals);
@@ -700,6 +730,8 @@ function run(command: CommandSpec, args: string[], flags: ParsedFlags): ParseRes
         showSecrets: flags.showSecrets,
         argPairs: flags.arg,
         output: flags.output,
+        ...(flags.count !== undefined && { count: Number(flags.count) }),
+        ...(flags.timeout !== undefined && { timeoutMs: Number(flags.timeout) }),
       },
     },
   };
