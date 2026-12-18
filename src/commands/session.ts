@@ -11,7 +11,7 @@
  * In (one JSON object per line):
  *   {"id":1,"op":"call","tool":"echo","args":{...}}
  *   {"id":2,"op":"read","uri":"note://one"}
- *   {"id":3,"op":"list","what":"tools|resources|templates|prompts","cursor":"..."}
+ *   {"id":3,"op":"list","what":"tools|resources|templates|prompts|skills","cursor":"..."}
  *   {"id":4,"op":"subscribe","uri":"note://one"}      resources/subscribe, or a listen of one URI
  *   {"id":5,"op":"unsubscribe","uri":"note://one"}
  *   {"id":6,"op":"listen","filter":{"resourcesListChanged":true}}   2026-07-28 only
@@ -35,6 +35,7 @@ import { connectToServer, safeClose } from '../client.js';
 import { getServerSourcePath } from '../config.js';
 import { ErrorCode } from '../errors.js';
 import { type Era, eraOf } from '../primitives.js';
+import { listSkills } from '../skills.js';
 import {
   type CommandOptions,
   describeError,
@@ -141,8 +142,11 @@ class Session {
         return this.client.listResourceTemplates(cursor);
       case 'prompts':
         return this.client.listPrompts(cursor);
+      case 'skills':
+        // Every page at once, as `skill ls` does: { supported, skills, invalid }
+        return listSkills(this.client);
       default:
-        throw new OpError('"list" needs "what": tools, resources, templates or prompts');
+        throw new OpError('"list" needs "what": tools, resources, templates, prompts or skills');
     }
   }
 
