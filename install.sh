@@ -1,6 +1,6 @@
 #!/bin/bash
 # Install script for mcp-cli
-# Usage: curl -fsSL https://raw.githubusercontent.com/w33ble/mcp-cli/main/install.sh | bash
+# Usage: curl -fsSL https://raw.githubusercontent.com/redaphid/mcp-cli/main/install.sh | bash
 
 set -e
 
@@ -59,7 +59,7 @@ if [ -z "${INSTALL_DIR:-}" ]; then
     fi
 fi
 
-GITHUB_REPO="w33ble/mcp-cli"
+GITHUB_REPO="redaphid/mcp-cli"
 
 # Print banner
 echo ""
@@ -67,12 +67,12 @@ echo -e "${BOLD}Installing mcp-cli${NC}"
 echo ""
 echo -e "  ${BOLD}Platform${NC}:  $OS/$ARCH"
 echo -e "  ${BOLD}Binary${NC}:    $BINARY"
-echo -e "  ${BOLD}Location${NC}:  $INSTALL_DIR/mcp-cli"
+echo -e "  ${BOLD}Location${NC}:  $INSTALL_DIR/mcp (alias: mcp-cli)"
 echo ""
 
 # Check for existing installation
-if command -v mcp-cli &> /dev/null; then
-    EXISTING_VERSION=$(mcp-cli --version 2>/dev/null || echo "unknown")
+if command -v mcp &> /dev/null; then
+    EXISTING_VERSION=$(mcp version 2>/dev/null || echo "unknown")
     echo -e "${YELLOW}Note: Updating existing installation ($EXISTING_VERSION)${NC}"
     echo ""
 fi
@@ -131,10 +131,12 @@ fi
 # Install
 echo -e "${BLUE}Installing...${NC}"
 if [ -w "$INSTALL_DIR" ]; then
-    mv "$TMP_FILE" "$INSTALL_DIR/mcp-cli"
+    mv "$TMP_FILE" "$INSTALL_DIR/mcp"
+    ln -sf mcp "$INSTALL_DIR/mcp-cli"
 else
     echo -e "${YELLOW}Requires sudo to install to $INSTALL_DIR${NC}"
-    sudo mv "$TMP_FILE" "$INSTALL_DIR/mcp-cli"
+    sudo mv "$TMP_FILE" "$INSTALL_DIR/mcp"
+    sudo ln -sf mcp "$INSTALL_DIR/mcp-cli"
 fi
 TMP_FILE=""  # Clear so cleanup doesn't try to delete
 
@@ -144,11 +146,11 @@ echo -e "${GREEN}✓ mcp-cli installed successfully!${NC}"
 echo ""
 
 # Check if in PATH and show version
-if command -v mcp-cli &> /dev/null; then
-    mcp-cli --version
+if command -v mcp &> /dev/null; then
+    mcp version
 else
     # Not in PATH - show setup instructions
-    echo -e "${YELLOW}Add mcp-cli to your PATH:${NC}"
+    echo -e "${YELLOW}Add mcp to your PATH:${NC}"
     echo ""
     
     SHELL_NAME=$(basename "$SHELL")
@@ -172,5 +174,5 @@ else
 fi
 
 echo "Get started:"
-echo "  mcp-cli --help"
+echo "  mcp --help"
 echo ""
