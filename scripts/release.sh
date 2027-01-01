@@ -73,6 +73,14 @@ cat > src/version.ts << EOF
 export const VERSION = '$VERSION';
 EOF
 
+# Roll the changelog: what is under [Unreleased] becomes this version
+echo "Updating CHANGELOG.md..."
+if grep -q '^## \[Unreleased\]' CHANGELOG.md; then
+    awk -v v="$VERSION" -v d="$(date +%Y-%m-%d)" '{ print } /^## \[Unreleased\]$/ { print ""; print "## [" v "] - " d }' CHANGELOG.md > CHANGELOG.md.tmp && mv CHANGELOG.md.tmp CHANGELOG.md
+else
+    echo -e "${YELLOW}Warning: no [Unreleased] heading in CHANGELOG.md; skipping${NC}"
+fi
+
 # Run tests before releasing
 echo "Running tests..."
 bun run typecheck
@@ -84,7 +92,7 @@ echo -e "${GREEN}Tests passed!${NC}"
 
 # Commit version bump
 echo "Committing version bump..."
-git add package.json src/version.ts
+git add package.json src/version.ts CHANGELOG.md
 git commit -m "Release v$VERSION"
 
 # Create tag
@@ -103,6 +111,7 @@ echo "GitHub Actions will now:"
 echo "  1. Run the full test suite"
 echo "  2. Build binaries for Linux and macOS"
 echo "  3. Create the GitHub release"
+echo "  4. Test and commit Formula/mcp.rb (the Homebrew tap) to main"
 echo ""
 echo "Monitor the release at:"
-echo "  https://github.com/w33ble/mcp-cli/actions"
+echo "  https://github.com/redaphid/mcp-cli/actions"

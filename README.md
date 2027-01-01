@@ -19,7 +19,21 @@ A docker-style, Bun-based CLI for [MCP (Model Context Protocol)](https://modelco
 
 ### 1. Installation
 
-Build the single binary from source (requires [Bun](https://bun.sh/)) and put it on your `PATH`:
+**Homebrew** (macOS and Linux). This repository is its own tap, so give `brew tap` the URL:
+
+```bash
+brew tap redaphid/mcp-cli https://github.com/redaphid/mcp-cli
+brew install mcp        # installs `mcp` and the `mcp-cli` alias
+brew upgrade mcp        # later
+```
+
+**Prebuilt binary** (Linux and macOS, x64 and arm64; verifies the release checksum):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/redaphid/mcp-cli/main/install.sh | bash
+```
+
+**From source.** Build the single binary from source (requires [Bun](https://bun.sh/)) and put it on your `PATH`:
 
 ```bash
 git clone https://github.com/redaphid/mcp-cli && cd mcp-cli
@@ -883,10 +897,24 @@ bun unlink
 
 ### Releasing
 
-Releases are automated via GitHub Actions. Use the release script:
+Releases are automated via GitHub Actions. Run the release script from a clean `main`:
 
 ```bash
-./scripts/release.sh 0.2.0
+./scripts/release.sh 0.7.0
+```
+
+It bumps `package.json` and `src/version.ts`, rolls `CHANGELOG.md`'s `[Unreleased]` section
+under the new version, runs typecheck, lint, format check and unit tests, commits, tags
+`v0.7.0` and pushes. The tag starts the Release workflow, which tests, builds the four
+binaries, publishes the GitHub release with `checksums.txt`, then regenerates
+`Formula/mcp.rb` (the Homebrew tap), installs it on a macOS runner, and commits it to `main`.
+
+To redo a failed run, start the Release workflow by hand (Actions, Release, Run workflow)
+with the existing tag. To regenerate the formula yourself:
+
+```bash
+gh release download v0.7.0 --pattern checksums.txt
+scripts/update-formula.sh v0.7.0 checksums.txt
 ```
 
 ### Error Messages
