@@ -65,7 +65,9 @@ class Mcp < Formula
   skip_clean "bin/mcp"
 
   def install
-    bin.install Dir["mcp-cli-*"].first => "mcp"
+    binary = Dir["mcp-cli-*"].first
+    chmod 0755, binary
+    bin.install binary => "mcp"
     bin.install_symlink "mcp" => "mcp-cli"
   end
 
